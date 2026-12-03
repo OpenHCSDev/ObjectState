@@ -1301,7 +1301,7 @@ def _extract_abbreviations_from_annotations(cls: Type) -> Dict[str, str]:
     Returns:
         Dict mapping field names to abbreviation strings
     """
-    from typing import get_origin, get_args
+    from typing import get_origin, get_args, get_type_hints
     
     field_abbreviations = {}
     
@@ -1311,10 +1311,26 @@ def _extract_abbreviations_from_annotations(cls: Type) -> Dict[str, str]:
         if klass is object:
             continue
             
-        # Get this class's own annotations (not inherited)
-        annotations = inspect.get_annotations(klass, eval_str=False)
+        # Get this class's own annotations (not inherited), resolving string
+        # annotations produced by ``from __future__ import annotations``.
+        own_annotations = inspect.get_annotations(klass, eval_str=False)
+        if not own_annotations:
+            continue
+        if any(isinstance(value, str) for value in own_annotations.values()):
+            try:
+                resolved = get_type_hints(klass, include_extras=True)
+                annotations = {
+                    name: resolved.get(name, raw)
+                    for name, raw in own_annotations.items()
+                }
+            except Exception:
+                annotations = own_annotations
+        else:
+            annotations = own_annotations
         
         for field_name, field_type in annotations.items():
+            if field_name in field_abbreviations:
+                continue
             # Check if this is an Annotated type
             origin = get_origin(field_type)
             if origin is not None:
@@ -1324,8 +1340,6 @@ def _extract_abbreviations_from_annotations(cls: Type) -> Dict[str, str]:
                     # Check metadata for abbreviation markers
                     for metadata in args[1:]:
                         if isinstance(metadata, abbreviation):
-                            # Child class definitions override parent class
-                            # because we walk MRO most-specific first
                             field_abbreviations[field_name] = metadata.name
                             break
     

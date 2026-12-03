@@ -1628,6 +1628,7 @@ class ObjectState:
         previous_saved_parameters = dict(self._saved_parameters)
         ObjectStateRegistry.mark_snapshot_dirty_scope(self.scope_id)
         old_live_resolved = copy.deepcopy(self._live_resolved or {})
+        old_saved_resolved = copy.deepcopy(self._saved_resolved or {})
 
         if self._delegate_attr is not None:
             # Delegation case: verify the new_instance matches the delegate type
@@ -1675,6 +1676,12 @@ class ObjectState:
             if old_live_resolved.get(path, missing)
             != self._live_resolved.get(path, missing)
         }
+        saved_changed_paths = {
+            path
+            for path in set(old_saved_resolved) | set(self._saved_resolved)
+            if old_saved_resolved.get(path, missing)
+            != self._saved_resolved.get(path, missing)
+        }
         changed_values = {
             path: (
                 old_live_resolved.get(path),
@@ -1692,7 +1699,7 @@ class ObjectState:
 
         self._sync_materialized_state()
 
-        for path in changed_paths:
+        for path in changed_paths | saved_changed_paths:
             container_type = self.parameter_structure.owner_paths.get(path, type(self.object_instance))
             leaf_field_name = DottedFieldPath(path).field_name
             ObjectStateRegistry.invalidate_by_type_and_scope(
@@ -1704,7 +1711,7 @@ class ObjectState:
 
         self._set_last_changed_values(changed_values)
 
-        if changed_paths:
+        if changed_paths or saved_changed_paths:
             ObjectStateRegistry.increment_token(notify=True)
 
         logger.debug(
