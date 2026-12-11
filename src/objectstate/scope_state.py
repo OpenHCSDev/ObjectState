@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from typing import ClassVar, cast
+from typing import ClassVar, Generic, TypeVar, cast
 
 from objectstate.object_state import ObjectState
 from objectstate.scope_key import ScopeKey
@@ -96,7 +96,10 @@ class ScopeState(ObjectState):
         self._on_resolved_changed_callbacks.clear()
 
 
-class ScopeContextState[Author: ScopeState](ScopeState):
+Author = TypeVar("Author", bound=ScopeState)
+
+
+class ScopeContextState(ScopeState, Generic[Author]):
     """One view of an authored scope, with its own inherited values and caches.
 
     The declaration inherits its author from the first parent. Editors can write
@@ -118,7 +121,7 @@ class ScopeContextState[Author: ScopeState](ScopeState):
     def _scope_bases(self, parents: tuple[ScopeState, ...]) -> tuple[type[_ScopeClass], ...]:
         author, *inherited = parents
         return (
-            author.edit_state._scope_provider,
+            cast(ScopeState, author.edit_state)._scope_provider,
             *(parent._scope_class for parent in inherited),
         )
 
