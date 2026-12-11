@@ -36,6 +36,8 @@ class ScopeState(ObjectState):
     precedence; ObjectState owns values, provenance and live/saved snapshots.
     """
 
+    scope_id: str
+
     def __init__(
         self,
         object_instance: object,
@@ -87,9 +89,11 @@ class ScopeState(ObjectState):
         """A saved provider is borrowed by a view, not retired with it."""
 
     def close(self) -> None:
-        """Release this scope's inheritance subscriptions when its owner retires it."""
+        """Retire this scope's inheritance subscriptions and change listeners."""
         for parent in self.parent_scopes:
             parent.off_state_changed(self._ancestor_changed)
+        self._on_state_changed_callbacks.clear()
+        self._on_resolved_changed_callbacks.clear()
 
 
 class ScopeContextState[Author: ScopeState](ScopeState):
