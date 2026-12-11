@@ -1374,9 +1374,9 @@ class ObjectState:
         # Look for paths where the TYPE matches (normalized comparison)
         # The path for a nested config is the one WITHOUT a dot suffix that has the type
         for path, typ in self.parameter_structure.owner_paths.items():
-            typ_base = (get_base_type_for_lazy(typ) or typ) if isinstance(typ, type) else typ
-            if not isinstance(typ_base, type):
+            if not isinstance(typ, type):
                 continue
+            typ_base = get_base_type_for_lazy(typ) or typ
             if typ_base == container_base and '.' not in path:
                 return path
 
@@ -1414,9 +1414,9 @@ class ObjectState:
             if "." in path:
                 continue
 
-            typ_base = (get_base_type_for_lazy(typ) or typ) if isinstance(typ, type) else typ
-            if not isinstance(typ_base, type):
+            if not isinstance(typ, type):
                 continue
+            typ_base = get_base_type_for_lazy(typ) or typ
             if UIVisibilityRegistry.is_hidden(typ_base):
                 continue
             if hidden_base not in typ_base.__mro__:
