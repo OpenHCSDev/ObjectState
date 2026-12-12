@@ -2647,9 +2647,6 @@ class ObjectState:
                         self._extraction_target, self.parameters, self.parameter_structure,
                     ).at(field_name)
                     logger.debug(f"🔧 to_object: Reconstructed '{field_name}' type={type(reconstructed).__name__}")
-                    # Log some field values for debugging
-                    if hasattr(reconstructed, 'enabled'):
-                        logger.debug(f"🔧 to_object: '{field_name}'.enabled = {reconstructed.enabled}")
                     field_updates[field_name] = reconstructed
                 else:
                     # Primitive field: use value directly from parameters
