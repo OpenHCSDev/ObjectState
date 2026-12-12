@@ -55,7 +55,8 @@ class StateConstructionBinding(ABC):
         """Install the extraction owner, retaining application lifecycle resources."""
 
     def prepare(
-        self, scope: str, state: ObjectState | None, parent: ObjectState | None
+        self, scope: str, state: ObjectState | None, parent: ObjectState | None,
+        parameters: dict[str, object],
     ) -> ObjectState:
         """Extract a complete replacement schema outside the active registry."""
 
@@ -65,6 +66,13 @@ class StateConstructionBinding(ABC):
             scope_id=scope,
             parent_state=parent,
             exclude_params=list(self.exclusions),
+            initial_values={
+                name: parameters[name]
+                for name in self.state_type._analyze_parameters(
+                    self.target, exclude_params=list(self.exclusions),
+                )
+                if name in parameters
+            },
         )
         prepared._parent_field_name = self.parent_field
         return prepared

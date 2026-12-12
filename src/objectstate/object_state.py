@@ -12,7 +12,8 @@ from __future__ import annotations
 
 import copy
 import logging
-from collections.abc import Callable, Sequence
+from collections import ChainMap
+from collections.abc import Callable, Mapping, MutableMapping, Sequence
 from dataclasses import fields as dataclass_fields
 from dataclasses import is_dataclass
 from types import FunctionType
@@ -32,9 +33,13 @@ from objectstate.object_state_metadata import (
 from objectstate.object_state_registry import ObjectStateRegistry
 from objectstate.scope_key import ScopeKey
 from objectstate.parameter_owner import ParameterOwner
-from objectstate.parameter_structure import ParameterStructure
+from objectstate.parameter_structure import ParameterExtraction, ParameterStructure
+from objectstate.parameter_reconstruction import (
+    ParameterReconstruction,
+    ResolvedParameterReconstruction,
+)
 from objectstate.resolution_sources import ResolutionSources
-from objectstate.lazy_factory import is_global_config_type
+from objectstate.lazy_factory import is_global_config_type, replace_raw
 from objectstate.subfield_semantics import (
     MISSING,
     ObjectStateSubfieldSemanticIndex,
@@ -436,17 +441,19 @@ class ObjectState:
         self._check_and_sync_delegate()
         self._ensure_live_resolved()
         assert self._live_resolved is not None
-        return self._reconstruct_from_resolved(
-            "", self._live_resolved, self._extraction_target, self.parameter_structure
-        )
+        return ResolvedParameterReconstruction(
+            self._extraction_target, self.parameters, self.parameter_structure,
+            self._live_resolved,
+        ).at()
 
     def to_saved_resolved_object(self) -> Any:
         """Reconstruct this state as an object with saved resolved values."""
         self._check_and_sync_delegate()
         self._ensure_saved_resolved()
-        return self._reconstruct_from_resolved(
-            "", self._saved_resolved, self._extraction_target, self.parameter_structure
-        )
+        return ResolvedParameterReconstruction(
+            self._extraction_target, self._saved_parameters, self.parameter_structure,
+            self._saved_resolved,
+        ).at()
 
     @classmethod
     def resolve_saved_object(
@@ -469,10 +476,9 @@ class ObjectState:
         target = (
             getattr(object_instance, delegate_attr) if delegate_attr else object_instance
         )
-        structure = ParameterStructure.for_target(target, None)
-        parameters: dict[str, Any] = {}
-        cls._extract_all_parameters_flat(target, parameters, structure)
-        saved_parameters = cls._copy_parameters_for_saved_baseline(parameters)
+        extracted = cls._extract_parameter_snapshot(target)
+        structure = extracted.structure
+        saved_parameters = cls._copy_parameters_for_saved_baseline(extracted.parameters)
         snapshot, provenance = cls._resolve_parameter_snapshot(
             saved_parameters,
             saved_parameters,
@@ -485,7 +491,9 @@ class ObjectState:
         # A compilation capture owns inherited mutable values too. The editor's
         # saved-object API intentionally keeps its existing ancestor lifetime.
         snapshot = cls._copy_parameters_for_saved_baseline(snapshot)
-        concrete = cls._reconstruct_from_resolved("", snapshot, target, structure)
+        concrete = ResolvedParameterReconstruction(
+            target, saved_parameters, structure, snapshot,
+        ).at()
         return concrete, provenance
 
     @property
@@ -909,32 +917,10 @@ class ObjectState:
         finally:
             self._in_reset = False
 
-    def _dataclass_parameter_updates(self, prefix: str, value: Any) -> dict[str, Any]:
-        """Flatten a dataclass container update into registered child parameters."""
-        if value is None or not is_dataclass(type(value)):
-            return {}
-
-        prefix_dot = f"{prefix}."
-        if not any(
-            path.startswith(prefix_dot)
-            for path in self.parameters
-            if path != prefix
-        ):
-            return {}
-
-        updates: dict[str, Any] = {}
-        for field in dataclass_fields(value):
-            field_path = f"{prefix_dot}{field.name}"
-            field_value = DataclassFieldAccess.raw_value(value, field.name)
-            if field_path in self.parameters:
-                updates[field_path] = field_value
-            updates.update(self._dataclass_parameter_updates(field_path, field_value))
-        return updates
-
     def _dataclass_ancestor_parameter_updates(
         self,
         param_name: str,
-        parameters: dict[str, Any],
+        parameters: MutableMapping[str, object],
     ) -> dict[str, Any]:
         """Rebuild dataclass container parameters that own a changed child path."""
 
@@ -943,14 +929,14 @@ class ObjectState:
             prefix = path.value
             if prefix not in parameters:
                 continue
-            prefix_type = self.parameter_structure.owner_paths.get(prefix)
-            if not (isinstance(prefix_type, type) and is_dataclass(prefix_type)):
+            parent = parameters[prefix]
+            if not is_dataclass(type(parent)):
                 continue
-
-            rebuilt_value = self._reconstruct_from_parameter_snapshot(
-                prefix,
-                parameters,
-            )
+            direct_values = {
+                name: parameters[f"{prefix}.{name}"]
+                for name in self._analyze_parameters(parent)
+            }
+            rebuilt_value = replace_raw(parent, **direct_values)
             if parameters.get(prefix) != rebuilt_value:
                 updates[prefix] = rebuilt_value
                 parameters[prefix] = rebuilt_value
@@ -1031,38 +1017,80 @@ class ObjectState:
             )
             return set()
 
-        child_updates = self._dataclass_parameter_updates(param_name, value)
-        pending_parameters = dict(self.parameters)
-        pending_parameters[param_name] = value
-        for child_path, child_value in child_updates.items():
-            pending_parameters[child_path] = child_value
+        current_value = self.parameters[param_name]
+        prefix = f"{param_name}."
+        pending_parameters: MutableMapping[str, object] = ChainMap(
+            {param_name: value}, self.parameters,
+        )
+        replacement = None
+        retired_params: set[str] = set()
+        shape_changes: set[str] = set()
+        child_updates = {}
+        if is_dataclass(type(current_value)) or is_dataclass(type(value)):
+            pending_parameters = {
+                path: previous for path, previous in self.parameters.items()
+                if not path.startswith(prefix)
+            }
+            pending_parameters[param_name] = value
+            replacement = self._extract_parameter_snapshot(
+                self._extraction_target,
+                exclude_params=self.parameter_structure.exclusions,
+                initial_values=pending_parameters,
+            )
+            pending_parameters = replacement.parameters
+            retired_params = self.parameters.keys() - pending_parameters.keys()
+            shape_changes = {
+                path for path in (
+                    self.parameter_structure.owner_paths.keys()
+                    | replacement.structure.owner_paths.keys()
+                )
+                if self.parameter_structure.owner_paths.get(path)
+                != replacement.structure.owner_paths.get(path)
+            }
+            child_updates = {
+                path: child for path, child in pending_parameters.items()
+                if path.startswith(prefix)
+            }
+        else:
+            pending_parameters[param_name] = value
         ancestor_updates = self._dataclass_ancestor_parameter_updates(
             param_name,
             pending_parameters,
         )
 
         # EARLY EXIT: No change, no invalidation, no flash
-        current_value = self.parameters[param_name]
+        absent = object()
         changed_child_params = {
             child_path
             for child_path, child_value in child_updates.items()
-            if self.parameters.get(child_path) != child_value
-        }
+            if self.parameters.get(child_path, absent) != child_value
+        } | retired_params
         changed_ancestor_params = {
             ancestor_path
             for ancestor_path, ancestor_value in ancestor_updates.items()
             if self.parameters.get(ancestor_path) != ancestor_value
         }
-        changed_storage_params = set(changed_child_params) | changed_ancestor_params
+        changed_storage_params = set(changed_child_params) | changed_ancestor_params | shape_changes
         if current_value != value:
             changed_storage_params.add(param_name)
         if not changed_storage_params:
             return set()
 
         changed_semantic_params = set(changed_child_params)
-        if current_value != value and not changed_child_params:
+        if shape_changes or (current_value != value and not changed_child_params):
             changed_semantic_params.add(param_name)
 
+        next_structure = self.parameter_structure if replacement is None else replacement.structure
+        invalidation_owners = {
+            path: tuple(dict.fromkeys(
+                structure.owner_paths.get(
+                    path,
+                    self.parameter_structure.owner_paths.get(path, type(self.object_instance)),
+                )
+                for structure in (self.parameter_structure, next_structure)
+            ))
+            for path in changed_semantic_params
+        }
         changed_param_values = self._changed_parameter_values(
             changed_semantic_params,
             pending_parameters,
@@ -1072,28 +1100,38 @@ class ObjectState:
         changed_before_the_edit = self._ensure_live_resolved(notify_flash=False)
         ObjectStateRegistry.ensure_baseline_snapshot()
 
-        # Update state directly (no type conversion - that's VIEW responsibility)
-        self.parameters[param_name] = value
-        for child_path, child_value in child_updates.items():
-            self.parameters[child_path] = child_value
-        for ancestor_path, ancestor_value in ancestor_updates.items():
-            self.parameters[ancestor_path] = ancestor_value
+        # Apply one prepared value/declaration graph; saved values remain untouched.
+        previous_resolved = self._live_resolved
+        for path in retired_params:
+            del self.parameters[path]
+        for path in changed_storage_params - retired_params:
+            self.parameters[path] = pending_parameters[path]
+        self.parameter_structure = next_structure
 
         # SELF-INVALIDATION: Mark changed fields and same-state inherited siblings.
         local_invalidations = set(changed_semantic_params)
         for changed_param in changed_semantic_params:
-            container_type = self.parameter_structure.owner_paths.get(changed_param, type(self.object_instance))
             leaf_field_name = DottedFieldPath(changed_param).field_name
-            local_invalidations.update(
-                self.inheritance_field_paths(container_type, leaf_field_name)
-            )
+            for container_type in invalidation_owners[changed_param]:
+                local_invalidations.update(
+                    self.inheritance_field_paths(container_type, leaf_field_name)
+                )
         self._invalid_fields.update(local_invalidations)
         self._cached_object = None  # Invalidate cached reconstructed object
         self._cached_object_applied = False
 
         # Materialize the origin once after its live context is authoritative,
         # then cascade only to descendants.
-        changed_paths = self._ensure_live_resolved(notify_flash=False) | changed_before_the_edit
+        if replacement is not None:
+            assert previous_resolved is not None
+            self._live_resolved = self._compute_resolved_snapshot()
+            self._invalid_fields.clear()
+            changed_paths = {
+                path for path in previous_resolved.keys() | self._live_resolved.keys()
+                if previous_resolved.get(path, absent) != self._live_resolved.get(path, absent)
+            } | shape_changes | changed_before_the_edit
+        else:
+            changed_paths = self._ensure_live_resolved(notify_flash=False) | changed_before_the_edit
         for changed_param in changed_semantic_params:
             # SCOPE + TYPE + FIELD AWARE INVALIDATION:
             # Get the CONTAINER type for this field (e.g., PartitionFilterConfig for
@@ -1101,18 +1139,14 @@ class ObjectState:
             # This is critical for sibling inheritance: when
             # PartitionFilterConfig.partition_filter changes, we need to invalidate
             # PathPlanningConfig.partition_filter (which inherits from PartitionFilterConfig)
-            container_type = self.parameter_structure.owner_paths.get(changed_param, type(self.object_instance))
-
-            # Extract leaf field name for invalidation matching
             leaf_field_name = DottedFieldPath(changed_param).field_name
-
-
-            ObjectStateRegistry.invalidate_by_type_and_scope(
-                scope_id=self.scope_id,
-                changed_type=container_type,
-                field_name=leaf_field_name,
-                include_origin=False,
-            )
+            for container_type in invalidation_owners[changed_param]:
+                ObjectStateRegistry.invalidate_by_type_and_scope(
+                    scope_id=self.scope_id,
+                    changed_type=container_type,
+                    field_name=leaf_field_name,
+                    include_origin=False,
+                )
 
         # Increment global token for LiveContextService.collect() cache invalidation
         ObjectStateRegistry.increment_token(notify=False)
@@ -1130,10 +1164,7 @@ class ObjectState:
         # time-travel navigation authority for inline editors.
         # A field is a container if there are other params that start with "param_name."
         param_path = DottedFieldPath(param_name)
-        is_container = any(
-            p != param_name and param_path.contains_path(p)
-            for p in self.parameters.keys()
-        )
+        is_container = bool(self.parameter_structure.direct_paths.get(param_path))
         snapshot_field = (
             self._select_changed_field(changed_semantic_params)
             if is_container and changed_semantic_params
@@ -1161,16 +1192,11 @@ class ObjectState:
         self._ensure_live_resolved()
         assert self._live_resolved is not None  # Guaranteed by _ensure_live_resolved
 
-        # Check if this is a container/dataclass field (has subfields in _live_resolved)
-        has_subfields = bool(self.parameter_structure.direct_paths.get(DottedFieldPath(param_name)))
-
-        if has_subfields:
-            # This is a container field - reconstruct's dataclass from live resolved values
-            field_type = self.parameter_structure.owner_paths.get(param_name)
-            if field_type is not None and is_dataclass(field_type):
-                return self._reconstruct_from_resolved(
-                    param_name, self._live_resolved, self._extraction_target, self.parameter_structure
-                )
+        if is_dataclass(type(self.parameters.get(param_name))):
+            return ResolvedParameterReconstruction(
+                self._extraction_target, self.parameters, self.parameter_structure,
+                self._live_resolved,
+            ).at(param_name)
 
         result = self._live_resolved.get(param_name)
 
@@ -1200,17 +1226,11 @@ class ObjectState:
 
         self._ensure_saved_resolved()
 
-        # Check if this is a container/dataclass field (has subfields in _saved_resolved)
-        prefix = f"{param_name}."
-        has_subfields = any(key.startswith(prefix) for key in self._saved_resolved.keys())
-
-        if has_subfields:
-            # This is a container field - reconstruct's dataclass from saved resolved values
-            field_type = self.parameter_structure.owner_paths.get(param_name)
-            if field_type is not None and is_dataclass(field_type):
-                return self._reconstruct_from_resolved(
-                    param_name, self._saved_resolved, self._extraction_target, self.parameter_structure
-                )
+        if is_dataclass(type(self._saved_parameters.get(param_name))):
+            return ResolvedParameterReconstruction(
+                self._extraction_target, self._saved_parameters, self.parameter_structure,
+                self._saved_resolved,
+            ).at(param_name)
 
         # Return the simple value (or None if not found)
         return self._saved_resolved.get(param_name)
@@ -1250,72 +1270,6 @@ class ObjectState:
             owner_signature_diff=path.contains_any(self.signature_diff_fields),
         )
 
-
-    @classmethod
-    def _reconstruct_from_resolved(
-        cls,
-        prefix: str,
-        resolved_snapshot: dict[str, Any],
-        target: Any,
-        structure: ParameterStructure,
-    ) -> Any:
-        """Reconstruct the nominal object and nested dataclasses from a snapshot.
-
-        Unified method for both live and saved resolved values. The only difference
-        is which snapshot dict is passed in (_live_resolved or _saved_resolved).
-
-        Args:
-            prefix: Current path prefix (e.g., 'analysis_consolidation_config')
-            resolved_snapshot: The snapshot dict to reconstruct from (_live_resolved or _saved_resolved)
-
-        Returns:
-            Reconstructed dataclass instance with resolved values
-        """
-        from objectstate.lazy_factory import get_base_type_for_lazy
-
-        # Determine the type to reconstruct
-        if not prefix:
-            obj_type = type(target)
-        else:
-            obj_type = structure.owner_paths.get(prefix)
-            if obj_type is None:
-                raise ValueError(f"No type mapping for prefix: {prefix}")
-
-        # Normalize to base type for lazy dataclasses
-        obj_type = get_base_type_for_lazy(obj_type) or obj_type
-
-        prefix_dot = f'{prefix}.' if prefix else ''
-
-        # Collect direct fields and nested prefixes from resolved snapshot
-        direct_fields = {}
-        nested_prefixes = set()
-
-        for path, value in resolved_snapshot.items():
-            if not path.startswith(prefix_dot):
-                continue
-
-            remainder = path[len(prefix_dot):]
-
-            if '.' in remainder:
-                # This is a nested field - collect the first component
-                first_component = remainder.split('.')[0]
-                nested_prefixes.add(first_component)
-            else:
-                # Direct field of this object
-                direct_fields[remainder] = value
-
-        # Reconstruct nested dataclasses first
-        for nested_name in nested_prefixes:
-            nested_path = f'{prefix_dot}{nested_name}'
-            nested_obj = cls._reconstruct_from_resolved(
-                nested_path, resolved_snapshot, target, structure
-            )
-            direct_fields[nested_name] = nested_obj
-
-        # Instantiate the dataclass with all resolved fields
-        result = obj_type(**direct_fields)
-
-        return result
 
     def get_provenance(self, param_name: str) -> tuple[str | None, type] | None:
         """Get the source scope_id and type for an inherited field value.
@@ -1521,13 +1475,13 @@ class ObjectState:
     def _changed_parameter_values(
         self,
         changed_params: set[str],
-        pending_parameters: dict[str, Any],
+        pending_parameters: Mapping[str, object],
     ) -> dict[str, tuple[Any, Any]]:
         """Return old/new values for changed flat parameter paths."""
 
         changed_values: dict[str, tuple[Any, Any]] = {}
-        for param_path in pending_parameters:
-            if param_path not in changed_params:
+        for param_path in sorted(changed_params):
+            if param_path not in pending_parameters:
                 continue
             old_value = self.parameters.get(param_path)
             new_value = pending_parameters.get(param_path)
@@ -1895,7 +1849,9 @@ class ObjectState:
                 and param_type != root_type
             )
             if nested_dataclass:
-                values[param_name] = self._reconstruct_from_prefix(param_name)
+                values[param_name] = ParameterReconstruction(
+                    self._extraction_target, self.parameters, self.parameter_structure,
+                ).at(param_name)
             else:
                 values[param_name] = self.parameters[param_name]
 
@@ -1958,6 +1914,12 @@ class ObjectState:
             if live_val != saved_val:
                 dirty.add(k)
                 logger.debug(f"🔴 DIRTY_FIELD: scope={self.scope_id!r} field={k!r} live={live_val!r} saved={saved_val!r}")
+        # Container leaves can agree while nominal members mean different things.
+        for path in self.parameters.keys() | self._saved_parameters.keys():
+            live_type = type(self.parameters.get(path))
+            saved_type = type(self._saved_parameters.get(path))
+            if live_type is not saved_type and (is_dataclass(live_type) or is_dataclass(saved_type)):
+                dirty.add(path)
         if dirty:
             logger.debug(f"🔴 DIRTY_SUMMARY: scope={self.scope_id!r} dirty_fields={dirty}")
         return dirty
@@ -2098,10 +2060,18 @@ class ObjectState:
             self.saved_object if use_saved else self.to_object(update_delegate=False)
         )
         parameters = self._saved_parameters if use_saved else self.parameters
+        structure = self.parameter_structure
+        if use_saved:
+            extracted = self._extract_parameter_snapshot(
+                self._extraction_target,
+                exclude_params=structure.exclusions,
+                initial_values=parameters,
+            )
+            structure = extracted.structure
         snapshot, provenance = self._resolve_parameter_snapshot(
-            self.parameters,
             parameters,
-            self.parameter_structure,
+            parameters,
+            structure,
             current_obj,
             self.scope_id,
             sources.ancestors,
@@ -2126,6 +2096,10 @@ class ObjectState:
         """Resolve raw fields and their provenance in one scoped semantic epoch."""
         from objectstate.context_manager import build_context_stack
         from objectstate.dual_axis_resolver import resolve_with_provenance
+
+        current_obj = ParameterReconstruction(
+            current_obj, parameters, structure,
+        ).context_object()
         from objectstate.lazy_factory import has_lazy_resolution
 
         snapshot: dict[str, Any] = {}
@@ -2483,6 +2457,7 @@ class ObjectState:
         structure: ParameterStructure,
         prefix: str = '',
         exclude_params: list[str] | None = None,
+        initial_values: dict[str, object] | None = None,
     ) -> None:
         """Recursively extract parameters into flat dict with dotted paths.
 
@@ -2515,7 +2490,9 @@ class ObjectState:
             dotted_path = f'{prefix}.{param_name}' if prefix else param_name
 
             # Get current value
-            if is_function:
+            if initial_values is not None and dotted_path in initial_values:
+                current_value = initial_values[dotted_path]
+            elif is_function:
                 # For functions: use signature default from UnifiedParameterAnalyzer
                 # (functions don't have instance attributes)
                 current_value = info.default_value
@@ -2547,13 +2524,37 @@ class ObjectState:
 
                 # Recurse into nested dataclass for child fields
                 cls._extract_all_parameters_flat(
-                    current_value, parameters, structure, prefix=dotted_path, exclude_params=[]
+                    current_value, parameters, structure, prefix=dotted_path,
+                    exclude_params=[], initial_values=initial_values,
                 )
             else:
                 # Leaf field - store value and container type
                 parameters[dotted_path] = current_value
                 # Store the owner target that has this field.
                 structure.owner_paths[dotted_path] = owner_target
+
+    @classmethod
+    def _extract_parameter_snapshot(
+        cls,
+        obj: object,
+        *,
+        exclude_params: list[str] | None = None,
+        initial_values: dict[str, object] | None = None,
+    ) -> ParameterExtraction:
+        """Prepare values and their actual member declarations in one traversal."""
+        extracted = ParameterExtraction({}, ParameterStructure.for_target(obj, exclude_params))
+        cls._extract_all_parameters_flat(
+            obj, extracted.parameters, extracted.structure,
+            exclude_params=exclude_params, initial_values=initial_values,
+        )
+        if initial_values:
+            extracted.parameters.update(
+                (name, value) for name, value in initial_values.items()
+                if name in extracted.parameters
+                or ("." not in name and name not in extracted.structure.exclusions)
+            )
+        extracted.structure.index_parameters(extracted.parameters)
+        return extracted
 
     def _replace_parameter_structure(
         self,
@@ -2562,36 +2563,14 @@ class ObjectState:
         exclude_params: list[str] | None = None,
         initial_values: dict[str, Any] | None = None,
     ) -> None:
-        """Extract one canonical flat parameter structure and index it once."""
+        """Extract flat parameter values and their declarations, then index once."""
 
-        self.parameters.clear()
-        self.parameter_structure = ParameterStructure.for_target(obj, exclude_params)
-        self._extract_all_parameters_flat(
-            obj,
-            self.parameters,
-            self.parameter_structure,
-            prefix="",
-            exclude_params=exclude_params,
+        extracted = self._extract_parameter_snapshot(
+            obj, exclude_params=exclude_params, initial_values=initial_values,
         )
-        if initial_values:
-            for param_name, value in initial_values.items():
-                self.parameters[param_name] = value
-                self.parameters.update(
-                    self._dataclass_parameter_updates(param_name, value)
-                )
-        self._index_parameter_paths()
-
-    def _index_parameter_paths(self) -> None:
-        """Index immutable direct-child topology from canonical flat parameters."""
-
-        paths_by_owner: dict[DottedFieldPath, list[DottedFieldPath]] = {}
-        for dotted_path in self.parameters:
-            path = DottedFieldPath(dotted_path)
-            paths_by_owner.setdefault(path.parent, []).append(path)
-        self.parameter_structure.direct_paths = {
-            owner_path: tuple(parameter_paths)
-            for owner_path, parameter_paths in paths_by_owner.items()
-        }
+        self.parameters.clear()
+        self.parameters.update(extracted.parameters)
+        self.parameter_structure = extracted.structure
 
     def to_object(self, *, update_delegate: bool = False, sync_delegate: bool = True) -> Any:
         """Reconstruct object from flat parameters with updated nested configs.
@@ -2636,8 +2615,6 @@ class ObjectState:
 
         # UNIFIED: reconstruct nested dataclass fields
         # Works for dataclass, non-dataclass class instances, AND functions
-        import copy
-
         # For delegation, work with the extraction target (delegate), not object_instance
         target = self._extraction_target
 
@@ -2666,7 +2643,9 @@ class ObjectState:
                     # This ensures we pick up changes to nested fields like
                     # 'partition_filter_config.partition_filter'
                     logger.debug(f"🔧 to_object: Reconstructing nested dataclass '{field_name}' from flat storage")
-                    reconstructed = self._reconstruct_from_prefix(field_name)
+                    reconstructed = ParameterReconstruction(
+                        self._extraction_target, self.parameters, self.parameter_structure,
+                    ).at(field_name)
                     logger.debug(f"🔧 to_object: Reconstructed '{field_name}' type={type(reconstructed).__name__}")
                     # Log some field values for debugging
                     if hasattr(reconstructed, 'enabled'):
@@ -2690,7 +2669,6 @@ class ObjectState:
             # CRITICAL: Use replace_raw to preserve raw None values!
             # dataclasses.replace triggers lazy resolution via __getattribute__,
             # which resolves None -> concrete defaults and breaks inheritance.
-            from objectstate.lazy_factory import replace_raw
             reconstructed = replace_raw(target, **field_updates)
         else:
             # Non-dataclass class instance - shallow copy + setattr
@@ -2728,80 +2706,6 @@ class ObjectState:
             self._cached_object_applied = True
 
         return self._cached_object
-
-    def _reconstruct_from_prefix(self, prefix: str) -> Any:
-        """Recursively reconstruct dataclass from flat parameters.
-
-        Args:
-            prefix: Current path prefix (e.g., 'partition_filter_config')
-
-        Returns:
-            Reconstructed dataclass instance
-        """
-        return self._reconstruct_from_parameter_snapshot(prefix, self.parameters)
-
-    def _reconstruct_from_parameter_snapshot(
-        self,
-        prefix: str,
-        parameters: dict[str, Any],
-    ) -> Any:
-        """Recursively reconstruct dataclass from a flat parameter snapshot."""
-        # Determine the type to reconstruct
-        if not prefix:
-            # Root level - use extraction target type (handles delegation)
-            obj_type = type(self._extraction_target)
-        else:
-            # Nested level - look up type from _path_to_type
-            obj_type = self.parameter_structure.owner_paths.get(prefix)
-            if obj_type is None:
-                raise ValueError(f"No type mapping for prefix: {prefix}")
-
-        prefix_dot = f'{prefix}.' if prefix else ''
-
-        # Collect direct fields and nested prefixes
-        direct_fields = {}
-        nested_prefixes = set()
-
-        for path, value in parameters.items():
-            if not path.startswith(prefix_dot):
-                continue
-
-            remainder = path[len(prefix_dot):]
-
-            if '.' in remainder:
-                # This is a nested field - collect the first component
-                first_component = remainder.split('.')[0]
-                nested_prefixes.add(first_component)
-            else:
-                # Direct field of this object
-                direct_fields[remainder] = value
-
-        # Reconstruct nested dataclasses first
-        for nested_name in nested_prefixes:
-            nested_path = f'{prefix_dot}{nested_name}'
-            nested_obj = self._reconstruct_from_parameter_snapshot(
-                nested_path,
-                parameters,
-            )
-            direct_fields[nested_name] = nested_obj
-
-        # CRITICAL: Do NOT filter out None values!
-        # None can be a semantic value, such as "inherit from parent context".
-        # When a user explicitly resets a field to None, we MUST pass that None
-        # to the dataclass constructor so lazy resolution can walk up the MRO.
-        # Filtering None would cause the dataclass to use its class-level default
-        # instead of the user's explicit None, breaking inheritance.
-
-        # At root level, include constructor params excluded from editing.
-        if not prefix:
-            direct_fields.update(self.parameter_structure.excluded_values)
-
-
-        # Instantiate the dataclass with ALL fields including None values
-        result = obj_type(**direct_fields)
-
-
-        return result
 
     def _get_changed_params_with_types(
         self, old_target: Any, new_target: Any
