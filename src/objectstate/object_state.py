@@ -19,6 +19,7 @@ from dataclasses import is_dataclass
 from types import FunctionType
 from typing import Any, Optional
 
+from objectstate.dual_axis_resolver import ResolvedField
 from objectstate.field_access import DataclassFieldAccess, DottedFieldPath
 from objectstate.construction_binding import (
     DelegatedStateBinding,
@@ -39,7 +40,7 @@ from objectstate.parameter_reconstruction import (
     ResolvedParameterReconstruction,
 )
 from objectstate.resolution_sources import ResolutionSources
-from objectstate.lazy_factory import is_global_config_type, replace_raw
+from objectstate.lazy_factory import get_base_type_for_lazy, is_global_config_type, replace_raw
 from objectstate.subfield_semantics import (
     MISSING,
     ObjectStateSubfieldSemanticIndex,
@@ -59,7 +60,7 @@ class FieldProxy:
     - Internal: state.parameters['partition_filter_config.partition_filter'] (flat dict)
     """
 
-    def __init__(self, state: 'ObjectState', path: str, field_type: type):
+    def __init__(self, state: ObjectState, path: str, field_type: type):
         """Initialize FieldProxy.
 
         Args:
@@ -111,11 +112,16 @@ class ObjectState:
     of the owning flat field, not additional writable state.
     """
 
+    @property
+    def edit_state(self) -> ObjectState:
+        """The state that owns writes made through a field editor."""
+        return self
+
     def __init__(
         self,
         object_instance: Any,
         scope_id: str | None = None,
-        parent_state: Optional['ObjectState'] = None,
+        parent_state: Optional[ObjectState] = None,
         exclude_params: list[str] | None = None,
         initial_values: dict[str, Any] | None = None,
     ):
@@ -754,6 +760,10 @@ class ObjectState:
 
         return changed_paths
 
+    def resolution_ancestors(self) -> tuple[tuple[ScopeKey, ObjectState], ...]:
+        """Scope providers, least specific first; explicit scope MROs own their ancestry."""
+        return ObjectStateRegistry.registered_ancestors(scope_id=self.scope_id)
+
     def _resolution_sources(
         self, *, sync_delegates: bool = False
     ) -> tuple[ResolutionSources, ResolutionSources]:
@@ -770,15 +780,15 @@ class ObjectState:
 
         live: list[tuple[str, Any]] = []
         saved: list[tuple[str, Any]] = []
-        for scope, state in ObjectStateRegistry.registered_ancestors(self.scope_id):
+        for scope, state in self.resolution_ancestors():
             if state is self:
                 continue
             saved_object = state.object_for_resolution(use_saved=True)
             if is_global_config_type(type(saved_object)):
                 continue
-            saved.append((scope, saved_object))
+            saved.append((str(scope), saved_object))
             live.append(
-                (scope, state.object_for_resolution(sync_delegate=sync_delegates))
+                (str(scope), state.object_for_resolution(sync_delegate=sync_delegates))
             )
         global_config_type = get_base_config_type()
         return (
@@ -950,7 +960,6 @@ class ObjectState:
     ) -> tuple[str, ...]:
         """Return flat field paths whose container type can inherit target_type."""
 
-        from objectstate.lazy_factory import get_base_type_for_lazy
 
         if isinstance(target_type, type):
             target_base_type = get_base_type_for_lazy(target_type) or target_type
@@ -1175,6 +1184,26 @@ class ObjectState:
 
         return changed_paths
 
+    def get_resolved_fields(self) -> dict[str, ResolvedField]:
+        """Return values and full origins from one live snapshot, including local fields."""
+        self._check_and_sync_delegate()
+        self._ensure_live_resolved()
+        assert self._live_resolved is not None
+        return {path: self._resolved_field(path) for path in self._live_resolved}
+
+    def _resolved_field(self, path: str) -> ResolvedField:
+        assert self._live_resolved is not None
+        owner = self.parameter_structure.owner_paths[path]
+        source_type = (get_base_type_for_lazy(owner) or owner) if isinstance(owner, type) else None
+        origin = self._live_provenance.get(path, (self.scope_id, source_type))
+        return ResolvedField(self._live_resolved[path], *origin)
+
+    def get_resolved_field(self, path: str) -> ResolvedField:
+        """One field's value and full origin, including its local authored value."""
+        self._check_and_sync_delegate()
+        self._ensure_live_resolved()
+        return self._resolved_field(path)
+
     def get_resolved_value(self, param_name: str) -> Any:
         """Get resolved value for a field from the bulk snapshot.
 
@@ -1332,7 +1361,6 @@ class ObjectState:
             Path prefix for the type, or None if not found.
             Returns "" (empty string) if type is the root object type.
         """
-        from objectstate.lazy_factory import get_base_type_for_lazy
 
         # Normalize the container_type for comparison
         container_base = get_base_type_for_lazy(container_type) or container_type
@@ -1346,9 +1374,9 @@ class ObjectState:
         # Look for paths where the TYPE matches (normalized comparison)
         # The path for a nested config is the one WITHOUT a dot suffix that has the type
         for path, typ in self.parameter_structure.owner_paths.items():
-            typ_base = get_base_type_for_lazy(typ) or typ
-            if not isinstance(typ_base, type):
+            if not isinstance(typ, type):
                 continue
+            typ_base = get_base_type_for_lazy(typ) or typ
             if typ_base == container_base and '.' not in path:
                 return path
 
@@ -1362,7 +1390,6 @@ class ObjectState:
         method is the authority for remapping hidden source types to a visible
         field path.
         """
-        from objectstate.lazy_factory import get_base_type_for_lazy
         from objectstate.ui_visibility import UIVisibilityRegistry
 
         container_base = get_base_type_for_lazy(container_type) or container_type
@@ -1380,7 +1407,6 @@ class ObjectState:
 
     def _find_visible_subclass_field_path(self, hidden_type: type, field_name: str) -> str | None:
         """Find a rendered field path for a hidden config type via a visible subclass."""
-        from objectstate.lazy_factory import get_base_type_for_lazy
         from objectstate.ui_visibility import UIVisibilityRegistry
 
         hidden_base = get_base_type_for_lazy(hidden_type) or hidden_type
@@ -1388,9 +1414,9 @@ class ObjectState:
             if "." in path:
                 continue
 
-            typ_base = get_base_type_for_lazy(typ) or typ
-            if not isinstance(typ_base, type):
+            if not isinstance(typ, type):
                 continue
+            typ_base = get_base_type_for_lazy(typ) or typ
             if UIVisibilityRegistry.is_hidden(typ_base):
                 continue
             if hidden_base not in typ_base.__mro__:
@@ -2044,7 +2070,7 @@ class ObjectState:
             return False
         return not any(
             state.is_raw_dirty
-            for _, state in ObjectStateRegistry.registered_ancestors(self.scope_id)
+            for _, state in self.resolution_ancestors()
             if state is not self
         )
 
