@@ -67,8 +67,7 @@ class ParameterStructure:
 
         if value is None or not is_dataclass(type(value)):
             return False
-        prefix = f"{name}."
-        return any(path.startswith(prefix) for path in parameters)
+        return bool(self.direct_paths.get(DottedFieldPath(name)))
 
     @classmethod
     def for_target(
@@ -84,6 +83,16 @@ class ParameterStructure:
             },
         )
 
+    def index_parameters(self, parameters: dict[str, object]) -> None:
+        """Index direct paths once after canonical extraction."""
+        paths_by_owner: dict[DottedFieldPath, list[DottedFieldPath]] = {}
+        for name in parameters:
+            path = DottedFieldPath(name)
+            paths_by_owner.setdefault(path.parent, []).append(path)
+        self.direct_paths = {
+            owner: tuple(paths) for owner, paths in paths_by_owner.items()
+        }
+
     def clone(self) -> ParameterStructure:
         """Detach owned maps without cloning declaration/target identities.
 
@@ -95,3 +104,11 @@ class ParameterStructure:
             self,
             **{item.name: copy.copy(getattr(self, item.name)) for item in fields(self)},
         )
+
+
+@dataclass
+class ParameterExtraction:
+    """A prepared extraction, applied atomically without creating another state."""
+
+    parameters: dict[str, object]
+    structure: ParameterStructure

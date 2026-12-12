@@ -1538,7 +1538,7 @@ class ObjectStateRegistry:
                     or cls._graveyard.get(scope)
                 )
                 parent = prepared[parent_scope].schema if parent_scope is not None else None
-                schema = binding.prepare(scope, state, parent)
+                schema = binding.prepare(scope, state, parent, state_snapshot.parameters)
                 schema.metadata = ObjectStateMetadataStore.from_snapshot(
                     scope_id=scope, metadata=state_snapshot.meta
                 )
@@ -1576,11 +1576,23 @@ class ObjectStateRegistry:
     ) -> StateSnapshot:
         """Project historical values onto the declaration's current field schema.
 
-        Construction owns the valid parameter surface. Historical snapshots own
-        values only for fields still declared on that surface. This gives newly
-        declared fields their construction-derived defaults and prevents removed
-        fields from surviving as detached historical parameters.
+        Live and saved values each select their own nominal member fields.
+        Removed declarations cannot survive as detached historical parameters.
         """
+        saved = schema._extract_parameter_snapshot(
+            schema.saved_object,
+            exclude_params=schema.parameter_structure.exclusions,
+            initial_values={
+                name: value for name, value in snapshot.saved_parameters.items()
+                if name.split(".", 1)[0] in schema.parameter_structure.declarations
+            },
+        )
+        saved_resolved, _ = schema._resolve_parameter_snapshot(
+            saved.parameters, saved.parameters, saved.structure,
+            schema.saved_object, schema.scope_id,
+            schema._resolution_sources(sync_delegates=False)[True].ancestors,
+            use_saved=True,
+        )
 
         def reconcile(current: dict, historical: dict) -> dict:
             return {
@@ -1592,11 +1604,11 @@ class ObjectStateRegistry:
             snapshot,
             parameters=reconcile(schema.parameters, snapshot.parameters),
             saved_parameters=reconcile(
-                schema._saved_parameters,
+                saved.parameters,
                 snapshot.saved_parameters,
             ),
             saved_resolved=reconcile(
-                schema._saved_resolved,
+                saved_resolved,
                 snapshot.saved_resolved,
             ),
             live_resolved=reconcile(
@@ -1887,7 +1899,7 @@ class ObjectStateRegistry:
         state._live_resolved = state_snap.live_resolved
         state._live_provenance = state_snap.provenance
         state.parameters = state_snap.parameters
-        state._index_parameter_paths()
+        state.parameter_structure.index_parameters(state.parameters)
         state._saved_parameters = state_snap.saved_parameters
         state._cached_object = None
         state._cached_object_applied = False
