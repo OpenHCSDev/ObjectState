@@ -20,8 +20,10 @@ a pair is kept and computed once per edit.
 """
 
 from collections import OrderedDict
-from dataclasses import fields, is_dataclass
+from dataclasses import fields
 from typing import Any, NamedTuple
+
+from objectstate.field_access import is_dataclass_instance
 
 FieldKey = tuple[type, str]
 
@@ -150,7 +152,7 @@ def _same_stored_value(a: Any, b: Any) -> bool:
         return True
     if type(a) is not type(b):
         return False
-    if is_dataclass(a) and not isinstance(a, type):
+    if is_dataclass_instance(a):
         return all(_same_stored_value(_stored(a, f.name), _stored(b, f.name)) for f in fields(a))
     try:
         return bool(a == b)

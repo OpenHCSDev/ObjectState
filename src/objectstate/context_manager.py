@@ -27,6 +27,8 @@ from typing import Any, Dict, get_type_hints
 from dataclasses import fields, is_dataclass
 from python_introspect import resolve_annotated, resolve_optional
 
+from objectstate.field_access import is_dataclass_instance
+
 logger = logging.getLogger(__name__)
 
 
@@ -117,7 +119,7 @@ def _merge_nested_dataclass(base, override, mask_with_none: bool = False):
     Returns:
         Merged dataclass instance
     """
-    if not is_dataclass(base) or not is_dataclass(override):
+    if not is_dataclass_instance(base) or not is_dataclass_instance(override):
         return override
 
     from objectstate.lazy_factory import get_base_type_for_lazy, replace_raw
@@ -145,9 +147,9 @@ def _merge_nested_dataclass(base, override, mask_with_none: bool = False):
                 # None means inherit, including when the result owner changes.
                 if result_owner is override:
                     merge_values[field_name] = base_value
-        elif is_dataclass(override_value):
+        elif is_dataclass_instance(override_value):
             # Recursively merge nested dataclass
-            if base_value is not None and is_dataclass(base_value):
+            if base_value is not None and is_dataclass_instance(base_value):
                 merge_values[field_name] = _merge_nested_dataclass(base_value, override_value, mask_with_none)
             else:
                 merge_values[field_name] = override_value
@@ -231,9 +233,9 @@ def config_context(
                         # When masking with None, always include the value (even if None)
                         if mask_with_none:
                             # For nested dataclasses, merge with mask_with_none=True
-                            if is_dataclass(value):
+                            if is_dataclass_instance(value):
                                 base_value = getattr(base_config, field_name, None)
-                                if base_value is not None and is_dataclass(base_value):
+                                if base_value is not None and is_dataclass_instance(base_value):
                                     merged_nested = _merge_nested_dataclass(base_value, value, mask_with_none=True)
                                     overrides[field_name] = merged_nested
                                 else:
@@ -257,9 +259,9 @@ def config_context(
                                 # skips None overrides.
 
                                 # Recursively merge nested dataclass fields
-                                if is_dataclass(value):
+                                if is_dataclass_instance(value):
                                     base_value = getattr(base_config, field_name, None)
-                                    if base_value is not None and is_dataclass(base_value):
+                                    if base_value is not None and is_dataclass_instance(base_value):
                                         merged_nested = _merge_nested_dataclass(base_value, value, mask_with_none=False)
                                         overrides[field_name] = merged_nested
                                     else:
@@ -716,9 +718,9 @@ def get_context_info() -> Dict[str, Any]:
     return {
         "active": True,
         "type": type(current).__name__,
-        "field_count": len(fields(current)) if is_dataclass(current) else 0,
+        "field_count": len(fields(current)) if is_dataclass_instance(current) else 0,
         "non_none_fields": sum(1 for f in fields(current) 
-                              if getattr(current, f.name) is not None) if is_dataclass(current) else 0
+                              if getattr(current, f.name) is not None) if is_dataclass_instance(current) else 0
     }
 
 
@@ -770,7 +772,7 @@ def extract_all_configs(context_obj) -> Dict[type, Any]:
         if current is None or id(current) in visited:
             continue
         visited.add(id(current))
-        if is_dataclass(current):
+        if is_dataclass_instance(current):
             _record_config_instance(configs, current, source=source)
             for field_name, declared_type in _declared_config_fields(type(current)):
                 value = object.__getattribute__(current, field_name)
@@ -826,7 +828,7 @@ def _extract_from_object_attributes_typed(obj, configs: Dict[type, Any]) -> None
             attr_value = getattr(obj, attr_name)
         except (AttributeError, TypeError):
             continue
-        if attr_value is not None and is_dataclass(attr_value):
+        if attr_value is not None and is_dataclass_instance(attr_value):
             _record_config_instance(
                 configs,
                 attr_value,

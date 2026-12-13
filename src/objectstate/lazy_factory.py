@@ -20,6 +20,7 @@ from python_introspect import (
     resolve_optional,
 )
 
+from objectstate.field_access import is_dataclass_instance
 from objectstate.ui_visibility import mark_ui_hidden_config
 
 # Note: dual_axis_resolver_recursive and lazy_placeholder imports kept inline to avoid circular imports
@@ -241,7 +242,7 @@ def replace_raw(instance, **changes):
     Returns:
         A new instance with raw values preserved (not resolved)
     """
-    if not is_dataclass(instance):
+    if not is_dataclass_instance(instance):
         raise TypeError(f"replace_raw() should be called on dataclass instances, got {type(instance)}")
 
     # Get all field values using object.__getattribute__ to avoid lazy resolution
@@ -1137,7 +1138,7 @@ def resolve_lazy_configurations_for_serialization(data: Any) -> Any:
         resolved_data = data
 
     # Recursively process nested structures based on type
-    if is_dataclass(resolved_data) and not isinstance(resolved_data, type):
+    if is_dataclass_instance(resolved_data):
         # Process dataclass fields recursively
         logger.debug(f"Resolving fields for {type(resolved_data).__name__}: {[f.name for f in fields(resolved_data)]}")
         resolved_fields = {}

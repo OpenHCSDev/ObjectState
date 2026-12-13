@@ -16,7 +16,7 @@ Full mode writes every field.
 
 from __future__ import annotations
 
-from dataclasses import MISSING, Field, fields, is_dataclass
+from dataclasses import MISSING, Field, fields
 
 from pycodify import (
     FormatContext,
@@ -26,7 +26,7 @@ from pycodify import (
     to_source,
 )
 
-from objectstate.field_access import DataclassFieldAccess
+from objectstate.field_access import DataclassFieldAccess, is_dataclass_instance
 from objectstate.lazy_factory import LazyDataclass, LazyResolutionDataclass
 
 
@@ -43,14 +43,10 @@ def lazy_dataclass_carries_values(value: LazyDataclass) -> bool:
     )
 
 
-def _is_instance_of_dataclass(value: object) -> bool:
-    return is_dataclass(value) and not isinstance(value, type)
-
-
 def raw_values_equal(left: object, right: object) -> bool:
     """Whether two values are equal, comparing dataclasses by raw field values."""
 
-    if _is_instance_of_dataclass(left) and _is_instance_of_dataclass(right):
+    if is_dataclass_instance(left) and is_dataclass_instance(right):
         if type(left) is not type(right):
             return False
         return all(

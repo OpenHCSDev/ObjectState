@@ -5,7 +5,7 @@ Replaces LiveContextService._active_form_managers as the single source of truth.
 
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
-from dataclasses import dataclass, is_dataclass, replace
+from dataclasses import dataclass, replace
 import logging
 from typing import (
     Any,
@@ -22,6 +22,7 @@ from typing import (
 )
 import copy
 
+from objectstate.field_access import is_dataclass_instance
 from objectstate.object_state_metadata import ObjectStateMetadataStore
 from objectstate.construction_binding import StateConstructionBinding
 from objectstate.scope_key import ScopeKey
@@ -1772,7 +1773,7 @@ class ObjectStateRegistry:
         for param_key in set(target_params.keys()) | set(current_params.keys()):
             before = current_params.get(param_key)
             after = target_params.get(param_key)
-            if is_dataclass(before) or is_dataclass(after):
+            if is_dataclass_instance(before) or is_dataclass_instance(after):
                 continue
             if before != after:
                 changed[param_key] = (before, after)

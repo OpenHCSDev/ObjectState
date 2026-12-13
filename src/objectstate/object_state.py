@@ -20,7 +20,7 @@ from types import FunctionType
 from typing import Any, Optional
 
 from objectstate.dual_axis_resolver import ResolvedField
-from objectstate.field_access import DataclassFieldAccess, DottedFieldPath
+from objectstate.field_access import DataclassFieldAccess, DottedFieldPath, is_dataclass_instance
 from objectstate.construction_binding import (
     DelegatedStateBinding,
     DirectStateBinding,
@@ -410,7 +410,7 @@ class ObjectState:
                 cls._seed_callable_identity_memo(item, memo, seen)
             return
 
-        if is_dataclass(value) and not isinstance(value, type):
+        if is_dataclass_instance(value):
             for field in dataclass_fields(value):
                 cls._seed_callable_identity_memo(
                     object.__getattribute__(value, field.name),
@@ -2688,7 +2688,7 @@ class ObjectState:
             for field_name, field_value in field_updates.items():
                 setattr(target, field_name, field_value)
             reconstructed = target
-        elif is_dataclass(target):
+        elif is_dataclass_instance(target):
             # CRITICAL: Use replace_raw to preserve raw None values!
             # dataclasses.replace triggers lazy resolution via __getattribute__,
             # which resolves None -> concrete defaults and breaks inheritance.
