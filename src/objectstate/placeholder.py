@@ -9,6 +9,7 @@ from typing import Any, Optional
 import dataclasses
 import logging
 
+from objectstate.field_access import is_dataclass_instance
 from objectstate.lazy_factory import has_lazy_resolution
 
 logger = logging.getLogger(__name__)
@@ -137,7 +138,7 @@ class LazyDefaultPlaceholderService:
                     formatted_value = f"{type(value).__name__}.{value.name}"
                 elif isinstance(value, str) and len(value) > 20:  # Long strings
                     formatted_value = f"{value[:17]}..."
-                elif dataclasses.is_dataclass(value):  # Nested dataclass
+                elif is_dataclass_instance(value):  # Nested dataclass
                     formatted_value = f"{value.__class__.__name__}(...)"
                 else:
                     formatted_value = str(value)

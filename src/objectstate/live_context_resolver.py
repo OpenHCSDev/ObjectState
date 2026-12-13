@@ -12,10 +12,10 @@ This service is completely generic and UI-agnostic:
 """
 
 import logging
-from dataclasses import is_dataclass
 from typing import Any
 
 from objectstate.context_manager import config_context
+from objectstate.field_access import is_dataclass_instance
 from objectstate.lazy_factory import replace_raw
 
 logger = logging.getLogger(__name__)
@@ -161,7 +161,7 @@ class LiveContextResolver:
             partition_filter_config=LazyPartitionFilterConfig(enabled=None))
         → When resolving enabled, the None triggers MRO walk to GlobalPipelineConfig
         """
-        if live_values is None or not is_dataclass(base_obj):
+        if live_values is None or not is_dataclass_instance(base_obj):
             return base_obj
 
         # Reconstruct nested dataclasses recursively

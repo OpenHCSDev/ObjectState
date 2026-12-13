@@ -7,6 +7,11 @@ from types import GetSetDescriptorType, MemberDescriptorType
 from typing import Iterable, Iterator
 
 
+def is_dataclass_instance(value: object) -> bool:
+    """Return whether ``value`` is a dataclass instance (never a dataclass class)."""
+    return is_dataclass(value) and not isinstance(value, type)
+
+
 class FieldAccessError(AttributeError):
     """Raised when a requested dataclass field path cannot be resolved."""
 
