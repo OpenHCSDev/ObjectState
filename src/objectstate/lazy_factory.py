@@ -581,156 +581,149 @@ def bind_lazy_resolution_to_class(cls: Type) -> None:
     if has_lazy_resolution(cls):
         return
 
-    lazy_getattribute = LazyMethodBindings.create_getattribute()
+    lazy_getattribute = _create_lazy_getattribute()
     cls.__getattribute__ = lazy_getattribute
     LazyResolutionDataclass.register(cls)
 
 
-@dataclass(frozen=True)
-class LazyMethodBindings:
-    """Declarative method bindings for lazy dataclasses."""
+def _create_lazy_resolver() -> Callable[[Any, str], Any]:
+    """Create the method that resolves one field in the active context."""
+    from objectstate.dual_axis_resolver import resolve_with_provenance
 
-    @staticmethod
-    def create_resolver() -> Callable[[Any, str], Any]:
-        """Create the method that resolves one field in the active context."""
-        from objectstate.dual_axis_resolver import resolve_with_provenance
+    def _resolve_field_value(self, field_name: str) -> Any:
+        return resolve_with_provenance(type(self), field_name).value
 
-        def _resolve_field_value(self, field_name: str) -> Any:
-            return resolve_with_provenance(type(self), field_name).value
+    return _resolve_field_value
 
-        return _resolve_field_value
 
-    @staticmethod
-    def create_getattribute() -> Callable[[Any, str], Any]:
-        """Create lazy __getattribute__: a None field reads its value from the active context."""
-        from objectstate.context_manager import context_layer_stack
-        from objectstate.dual_axis_resolver import declared_default, resolve_in_stack
+def _create_lazy_getattribute() -> Callable[[Any, str], Any]:
+    """Create lazy __getattribute__: a None field reads its value from the active context."""
+    from objectstate.context_manager import context_layer_stack
+    from objectstate.dual_axis_resolver import declared_default, resolve_in_stack
 
-        def __getattribute__(self: Any, name: str) -> Any:
-            value = object.__getattribute__(self, name)
-            # Fast path: non-None values never need resolution
-            if value is not None:
-                return value
-            # PERFORMANCE: Use pre-computed frozenset (O(1) lookup) instead of
-            # rebuilding {f.name for f in fields(self.__class__)} (O(n)) on every access.
-            # Use object.__getattribute__ for __class__ to avoid recursion.
-            # Lazily populate if not yet set (e.g. class created outside _create_lazy_dataclass_unified).
-            _cls = object.__getattribute__(self, '__class__')
-            _fns = _cls.__dict__.get('_field_names_set')
-            if _fns is None:
-                _ft = fields(_cls)
-                _fns = frozenset(f.name for f in _ft)
-                _cls._field_names_set = _fns
-                _cls._fields_by_name = {f.name: f for f in _ft}
-            if name not in _fns:
-                return value
+    def __getattribute__(self: Any, name: str) -> Any:
+        value = object.__getattribute__(self, name)
+        # Fast path: non-None values never need resolution
+        if value is not None:
+            return value
+        # PERFORMANCE: Use pre-computed frozenset (O(1) lookup) instead of
+        # rebuilding {f.name for f in fields(self.__class__)} (O(n)) on every access.
+        # Use object.__getattribute__ for __class__ to avoid recursion.
+        # Lazily populate if not yet set (e.g. class created outside _create_lazy_dataclass_unified).
+        _cls = object.__getattribute__(self, '__class__')
+        if '_field_names_set' not in _cls.__dict__:
+            _ft = fields(_cls)
+            _cls._field_names_set = frozenset(f.name for f in _ft)
+            _cls._fields_by_name = {f.name: f for f in _ft}
+        if name not in _cls._field_names_set:
+            return value
 
-            stack = context_layer_stack.get()
-            if not stack.layers:
-                return declared_default(_cls, name)[0]
-            resolved_value = resolve_in_stack(stack, _cls, name).value
-            if resolved_value is not None:
-                return resolved_value
+        stack = context_layer_stack.get()
+        if not stack.layers:
+            return declared_default(_cls, name)[0]
+        resolved_value = resolve_in_stack(stack, _cls, name).value
+        if resolved_value is not None:
+            return resolved_value
 
-            # A nested dataclass field that nothing supplies reads as an empty instance.
-            field_obj = _cls.__dict__['_fields_by_name'].get(name)
-            if field_obj and is_dataclass(field_obj.type):
-                return field_obj.type()
-            return None
+        # A nested dataclass field that nothing supplies reads as an empty instance.
+        field_obj = _cls.__dict__['_fields_by_name'].get(name)
+        if field_obj and is_dataclass(field_obj.type):
+            return field_obj.type()
+        return None
 
-        return __getattribute__
+    return __getattribute__
 
-    @staticmethod
-    def create_to_base_config(base_class: Type) -> Callable[[Any], Any]:
-        """Create base config converter method."""
-        def to_base_config(self):
-            # CRITICAL FIX: Use object.__getattribute__ to preserve raw None values
-            # getattr() triggers lazy resolution, converting None to static defaults
-            # None values must be preserved for dual-axis inheritance to work correctly
-            #
-            # Context: to_base_config() is called DURING config_context() setup (line 124 in context_manager.py)
-            # If we use getattr() here, it triggers resolution BEFORE the context is fully set up,
-            # causing resolution to use the wrong/stale context and losing the GlobalPipelineConfig base.
-            # We must extract raw None values here, let config_context() merge them into the hierarchy,
-            # and THEN resolution happens later with the properly built context.
-            field_values = {f.name: object.__getattribute__(self, f.name) for f in fields(self)}
-            return base_class(**field_values)
-        return to_base_config
 
-    @staticmethod
-    def create_from_config(base_class: Type) -> classmethod:
-        """Create one generic concrete projection and composition constructor."""
+def _create_to_base_config(base_class: Type) -> Callable[[Any], Any]:
+    """Create base config converter method."""
+    def to_base_config(self):
+        # CRITICAL FIX: Use object.__getattribute__ to preserve raw None values
+        # getattr() triggers lazy resolution, converting None to static defaults
+        # None values must be preserved for dual-axis inheritance to work correctly
+        #
+        # Context: to_base_config() is called DURING config_context() setup (line 124 in context_manager.py)
+        # If we use getattr() here, it triggers resolution BEFORE the context is fully set up,
+        # causing resolution to use the wrong/stale context and losing the GlobalPipelineConfig base.
+        # We must extract raw None values here, let config_context() merge them into the hierarchy,
+        # and THEN resolution happens later with the properly built context.
+        field_values = {f.name: object.__getattribute__(self, f.name) for f in fields(self)}
+        return base_class(**field_values)
+    return to_base_config
 
-        def from_config(cls, *configs, inherited=None):
-            if len(configs) == 1 and isinstance(configs[0], base_class):
-                config = configs[0]
-                if isinstance(config, LazyDataclass):
-                    raise TypeError(
-                        f"{cls.__name__}.from_config requires concrete "
-                        f"{base_class.__name__}, got {type(config).__name__}."
-                    )
-                if inherited is not None and (
-                    isinstance(inherited, LazyDataclass)
-                    or not isinstance(inherited, base_class)
-                ):
-                    raise TypeError(
-                        f"{cls.__name__}.from_config inherited value must be "
-                        f"{base_class.__name__}, got {type(inherited).__name__}."
-                    )
 
-                values = {}
-                for field_definition in fields(base_class):
-                    if not field_definition.init:
-                        continue
-                    value = object.__getattribute__(config, field_definition.name)
-                    if inherited is not None and value == object.__getattribute__(
-                        inherited,
-                        field_definition.name,
-                    ):
-                        continue
-                    values[field_definition.name] = value
-                return cls(**values)
+def _create_from_config(base_class: Type) -> classmethod:
+    """Create one generic concrete projection and composition constructor."""
 
-            if inherited is not None:
+    def from_config(cls, *configs, inherited=None):
+        if len(configs) == 1 and isinstance(configs[0], base_class):
+            config = configs[0]
+            if isinstance(config, LazyDataclass):
                 raise TypeError(
-                    f"{cls.__name__}.from_config accepts inherited only when "
-                    f"projecting one {base_class.__name__}."
+                    f"{cls.__name__}.from_config requires concrete "
+                    f"{base_class.__name__}, got {type(config).__name__}."
                 )
+            if inherited is not None and (
+                isinstance(inherited, LazyDataclass)
+                or not isinstance(inherited, base_class)
+            ):
+                raise TypeError(
+                    f"{cls.__name__}.from_config inherited value must be "
+                    f"{base_class.__name__}, got {type(inherited).__name__}."
+                )
+
             values = {}
-            for config in configs:
-                if isinstance(config, LazyDataclass):
-                    raise TypeError(
-                        f"{cls.__name__}.from_config requires concrete dataclass "
-                        f"values, got {type(config).__name__}."
-                    )
-                lazy_type = get_lazy_type_for_base(type(config))
-                if lazy_type is None:
-                    raise TypeError(
-                        f"{cls.__name__}.from_config has no registered lazy type "
-                        f"for {type(config).__name__}."
-                    )
-                field_name = _single_declared_config_field(
-                    cls,
-                    type(config),
-                    required=True,
-                )
-                if field_name in values:
-                    raise ValueError(
-                        f"{cls.__name__}.from_config received duplicate config "
-                        f"values for {field_name!r}."
-                    )
-                values[field_name] = lazy_type.from_config(config)
+            for field_definition in fields(base_class):
+                if not field_definition.init:
+                    continue
+                value = object.__getattribute__(config, field_definition.name)
+                if inherited is not None and value == object.__getattribute__(
+                    inherited,
+                    field_definition.name,
+                ):
+                    continue
+                values[field_definition.name] = value
             return cls(**values)
 
-        return classmethod(from_config)
+        if inherited is not None:
+            raise TypeError(
+                f"{cls.__name__}.from_config accepts inherited only when "
+                f"projecting one {base_class.__name__}."
+            )
+        values = {}
+        for config in configs:
+            if isinstance(config, LazyDataclass):
+                raise TypeError(
+                    f"{cls.__name__}.from_config requires concrete dataclass "
+                    f"values, got {type(config).__name__}."
+                )
+            lazy_type = get_lazy_type_for_base(type(config))
+            if lazy_type is None:
+                raise TypeError(
+                    f"{cls.__name__}.from_config has no registered lazy type "
+                    f"for {type(config).__name__}."
+                )
+            field_name = _single_declared_config_field(
+                cls,
+                type(config),
+                required=True,
+            )
+            if field_name in values:
+                raise ValueError(
+                    f"{cls.__name__}.from_config received duplicate config "
+                    f"values for {field_name!r}."
+                )
+            values[field_name] = lazy_type.from_config(config)
+        return cls(**values)
 
-    @staticmethod
-    def create_class_methods() -> Dict[str, Any]:
-        """Create class-level utility methods."""
-        return {
-            WITH_DEFAULTS_METHOD: classmethod(lambda cls: cls()),
-            WITH_OVERRIDES_METHOD: classmethod(lambda cls, **kwargs: cls(**kwargs))
-        }
+    return classmethod(from_config)
+
+
+def _create_lazy_class_methods() -> Dict[str, Any]:
+    """Create class-level utility methods."""
+    return {
+        WITH_DEFAULTS_METHOD: classmethod(lambda cls: cls()),
+        WITH_OVERRIDES_METHOD: classmethod(lambda cls, **kwargs: cls(**kwargs))
+    }
 
 
 class LazyDataclassFactory:
@@ -929,11 +922,11 @@ class LazyDataclassFactory:
 
         # Bind methods declaratively - inline single-use method
         method_bindings = {
-            RESOLVE_FIELD_VALUE_METHOD: LazyMethodBindings.create_resolver(),
-            GET_ATTRIBUTE_METHOD: LazyMethodBindings.create_getattribute(),
-            TO_BASE_CONFIG_METHOD: LazyMethodBindings.create_to_base_config(base_class),
-            FROM_CONFIG_METHOD: LazyMethodBindings.create_from_config(base_class),
-            **LazyMethodBindings.create_class_methods()
+            RESOLVE_FIELD_VALUE_METHOD: _create_lazy_resolver(),
+            GET_ATTRIBUTE_METHOD: _create_lazy_getattribute(),
+            TO_BASE_CONFIG_METHOD: _create_to_base_config(base_class),
+            FROM_CONFIG_METHOD: _create_from_config(base_class),
+            **_create_lazy_class_methods(),
         }
         for method_name, method_impl in method_bindings.items():
             setattr(lazy_class, method_name, method_impl)
