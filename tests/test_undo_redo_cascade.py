@@ -531,22 +531,3 @@ def test_clean_instance_replacement_is_captured_for_time_travel() -> None:
     assert ObjectStateRegistry.time_travel_to_snapshot(history[1].id)
     assert root_state.to_object().child_scope_ids == ("child_0", "child_1")
 
-
-def test_snapshot_mapping_reuses_parent_entries_but_copies_changed_values() -> None:
-    parent = {
-        "unchanged": [1],
-        "changed": [2],
-    }
-    current = {
-        "unchanged": [1],
-        "changed": [3],
-    }
-
-    snapshot = ObjectStateRegistry._copy_snapshot_mapping_with_parent_sharing(
-        current,
-        parent,
-    )
-
-    assert snapshot["unchanged"] is parent["unchanged"]
-    assert snapshot["changed"] == [3]
-    assert snapshot["changed"] is not current["changed"]

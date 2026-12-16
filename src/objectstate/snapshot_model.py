@@ -12,7 +12,7 @@ Design Philosophy: Correct by Construction
 """
 
 from dataclasses import asdict, dataclass, field, fields
-from typing import Dict, Optional, List
+from typing import Dict, Optional
 from objectstate.construction_binding import StateConstructionBinding
 import uuid
 import time
@@ -69,22 +69,11 @@ class Snapshot:
 
     def to_dict(self) -> Dict:
         """Export the typed snapshot document payload."""
+        state_fields = fields(StateSnapshot)
         return {
-            "id": self.id,
-            "timestamp": self.timestamp,
-            "label": self.label,
-            "triggering_scope": self.triggering_scope,
-            "parent_id": self.parent_id,
+            **{f.name: getattr(self, f.name) for f in fields(self) if f.name != "all_states"},
             "states": {
-                scope_id: {
-                    "saved_resolved": ss.saved_resolved,
-                    "live_resolved": ss.live_resolved,
-                    "parameters": ss.parameters,
-                    "saved_parameters": ss.saved_parameters,
-                    "provenance": ss.provenance,
-                    "construction": ss.construction,
-                    "meta": ss.meta,
-                }
+                scope_id: {f.name: getattr(ss, f.name) for f in state_fields}
                 for scope_id, ss in self.all_states.items()
             },
         }
@@ -92,24 +81,13 @@ class Snapshot:
     @classmethod
     def from_dict(cls, data: Dict) -> "Snapshot":
         """Import a typed snapshot document payload."""
+        state_fields = fields(StateSnapshot)
         all_states = {
-            scope_id: StateSnapshot(
-                saved_resolved=state_data["saved_resolved"],
-                live_resolved=state_data["live_resolved"],
-                parameters=state_data["parameters"],
-                saved_parameters=state_data["saved_parameters"],
-                provenance=state_data["provenance"],
-                construction=state_data["construction"],
-                meta=state_data["meta"],
-            )
+            scope_id: StateSnapshot(**{f.name: state_data[f.name] for f in state_fields})
             for scope_id, state_data in data["states"].items()
         }
         return cls(
-            id=data["id"],
-            timestamp=data["timestamp"],
-            label=data["label"],
-            triggering_scope=data["triggering_scope"],
-            parent_id=data["parent_id"],
+            **{f.name: data[f.name] for f in fields(cls) if f.name != "all_states"},
             all_states=all_states,
         )
 

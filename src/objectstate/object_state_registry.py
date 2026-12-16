@@ -1371,23 +1371,6 @@ class ObjectStateRegistry:
         logger.debug(f"⏱️ SNAPSHOT: Recorded '{label}' (id={snapshot.id[:8]})")
         cls._fire_history_changed_callbacks()
 
-    @staticmethod
-    def _copy_snapshot_mapping_with_parent_sharing(
-        current: Dict[str, Any],
-        parent: Optional[Dict[str, Any]],
-    ) -> Dict[str, Any]:
-        """Copy snapshot values while reusing unchanged parent snapshot entries."""
-        if parent is None:
-            return copy.deepcopy(current)
-
-        snapshot: Dict[str, Any] = {}
-        for key, value in current.items():
-            if key in parent and parent[key] == value:
-                snapshot[key] = parent[key]
-            else:
-                snapshot[key] = copy.deepcopy(value)
-        return snapshot
-
     @classmethod
     def _prepare_states_for_snapshot(cls) -> None:
         """Synchronize resolved caches before immutable snapshot capture."""
@@ -2220,11 +2203,6 @@ class ObjectStateRegistry:
         return result
 
     @classmethod
-    def get_history_length(cls) -> int:
-        """Get number of snapshots in current branch history."""
-        return len(cls.get_branch_history())
-
-    @classmethod
     def is_time_traveling(cls) -> bool:
         """Check if currently viewing historical state (not at head)."""
         return cls._current_head is not None
@@ -2235,38 +2213,6 @@ class ObjectStateRegistry:
         return cls._in_time_travel
 
     # ========== BRANCH OPERATIONS ==========
-
-    @classmethod
-    def create_branch(cls, name: str, description: str = "") -> Timeline:
-        """Create a new branch at current position.
-
-        Args:
-            name: Branch name (must be unique)
-            description: Optional description
-
-        Returns:
-            The created Timeline
-        """
-        # Branch from current position
-        if cls._current_head is not None:
-            # Time-traveling - branch from current position
-            head_id = cls._current_head
-        elif cls._current_timeline in cls._timelines:
-            # At head of current branch
-            head_id = cls._timelines[cls._current_timeline].head_id
-        else:
-            logger.error("⏱️ BRANCH: No snapshots to branch from")
-            raise ValueError("No snapshots to branch from")
-
-        timeline = Timeline(
-            name=name,
-            head_id=head_id,
-            base_id=head_id,
-            description=description,
-        )
-        cls._timelines[name] = timeline
-        logger.info(f"⏱️ BRANCH: Created branch '{name}' at {head_id[:8]}")
-        return timeline
 
     @classmethod
     def switch_branch(cls, name: str) -> bool:

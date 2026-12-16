@@ -69,7 +69,6 @@ from objectstate.lazy_factory import (
     # Abbreviation decorator for config classes and fields
     abbreviation,
     is_global_config_type,
-    is_global_config_instance,
     # Raw-value-preserving utilities
     replace_raw,
     retain_only_authored_paths,
@@ -91,9 +90,7 @@ from objectstate.context_manager import (
     # Context hierarchy utilities
     get_context_type_stack,
     get_normalized_stack,
-    get_types_before_in_stack,
     is_ancestor_in_context,
-    is_same_type_in_context,
     # Hierarchy registry (populated by form managers)
     register_hierarchy_relationship,
     unregister_hierarchy_relationship,
@@ -120,12 +117,6 @@ from objectstate.config import (
     set_base_config_type,
     get_base_config_type,
 )
-
-# Live context resolver
-from objectstate.live_context_resolver import LiveContextResolver
-
-# Token cache
-from objectstate.token_cache import TokenCache, SingleValueTokenCache, CacheKey
 
 # Field access authority
 from objectstate.field_access import DataclassFieldAccess, DottedFieldPath, FieldAccessError
@@ -159,8 +150,9 @@ __all__ = [
     'LazyResolutionDataclass',
     'has_lazy_resolution',
     'mark_global_config_type',
+    'abbreviation',
     'is_global_config_type',
-    'is_global_config_instance',
+    'replace_raw',
     # Resolver
     'ResolvedField',
     'resolve_with_provenance',
@@ -171,6 +163,11 @@ __all__ = [
     'extract_all_configs',
     'get_base_global_config',
     'get_context_type_stack',
+    'get_normalized_stack',
+    'is_ancestor_in_context',
+    'register_hierarchy_relationship',
+    'unregister_hierarchy_relationship',
+    'get_ancestors_from_hierarchy',
     'build_context_stack',
     'spawn_thread_with_context',
     # Placeholder
@@ -183,12 +180,6 @@ __all__ = [
     # Configuration
     'set_base_config_type',
     'get_base_config_type',
-    # Live context resolver
-    'LiveContextResolver',
-    # Token cache
-    'TokenCache',
-    'SingleValueTokenCache',
-    'CacheKey',
     # Field access authority
     'DataclassFieldAccess',
     'DottedFieldPath',
@@ -226,8 +217,6 @@ from objectstate.ui_visibility import (
     UIParameterVisibilityRequest,
     UISpecialFieldRegistry,
     UIVisibilityRegistry,
-    has_ui_special_field,
-    is_ui_hidden_config_candidate,
     is_ui_hidden_config_type,
     mark_ui_special_fields,
     mark_ui_hidden_config,
@@ -238,12 +227,6 @@ from objectstate.value_semantics import semantic_values_equal
 # Snapshot model for time-travel
 from objectstate.snapshot_model import Snapshot, StateSnapshot, Timeline
 from objectstate.transaction_checkpoint import ObjectStateTransactionCheckpoint
-
-# Parametric axes
-from objectstate.parametric_axes import axes_type, get_axes
-
-# Reified generics
-from objectstate.reified_generics import List, Dict, Set, Tuple, Optional
 
 # Update __all__
 __all__ += [
@@ -259,8 +242,6 @@ __all__ += [
     'UIParameterVisibilityRequest',
     'UISpecialFieldRegistry',
     'UIVisibilityRegistry',
-    'has_ui_special_field',
-    'is_ui_hidden_config_candidate',
     'is_ui_hidden_config_type',
     'mark_ui_special_fields',
     'mark_ui_hidden_config',
@@ -268,16 +249,7 @@ __all__ += [
     'semantic_values_equal',
     # Snapshot model
     'Snapshot',
-    'StateSnapshot', 
+    'StateSnapshot',
     'ObjectStateTransactionCheckpoint',
     'Timeline',
-    # Parametric axes
-    'axes_type',
-    'get_axes',
-    # Reified generics
-    'List',
-    'Dict',
-    'Set',
-    'Tuple',
-    'Optional',
 ]

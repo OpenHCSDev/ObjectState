@@ -203,24 +203,3 @@ def _resolve_in_layers(layers: tuple, container_type: type, field_name: str) -> 
 
     default_value, own_default_type = declared_default(container_type, field_name)
     return ResolvedField(default_value, unset_scope, own_default_type or unset_type)
-
-
-def get_field_provenance(
-    container_type: type, field_name: str
-) -> tuple[str | None, type | None]:
-    """
-    Find which scope AND type provided the concrete value for a field.
-
-    The scope and type of ``resolve_with_provenance()``, without the value.
-
-    Args:
-        container_type: The type containing the field (e.g., LazyPathPlanningConfig)
-        field_name: Name of the field to find provenance for (e.g., "partition_filter")
-
-    Returns:
-        (source_scope_id, source_type): The scope_id and type that provided the value.
-        source_type may differ from container_type due to MRO inheritance.
-        See ``ResolvedField`` for what they name when no layer has a concrete value.
-    """
-    _, source_scope, source_type = resolve_with_provenance(container_type, field_name)
-    return source_scope, source_type

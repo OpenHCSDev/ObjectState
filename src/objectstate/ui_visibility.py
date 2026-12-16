@@ -91,12 +91,6 @@ def is_ui_hidden_config_type(config_type: type) -> bool:
     return UIVisibilityRegistry.is_hidden(config_type)
 
 
-def is_ui_hidden_config_candidate(candidate: object) -> bool:
-    """Return True when an object is an explicitly hidden config class."""
-
-    return UIVisibilityRegistry.is_hidden_candidate(candidate)
-
-
 def mark_ui_special_fields(*field_names: str):
     """Decorator registering fields handled by custom UI editors."""
 
@@ -104,12 +98,6 @@ def mark_ui_special_fields(*field_names: str):
         return UISpecialFieldRegistry.register(owner_type, field_names)
 
     return decorator
-
-
-def has_ui_special_field(owner_type: type | None, field_name: str) -> bool:
-    """Return True when a field is owned by a custom UI editor."""
-
-    return UISpecialFieldRegistry.has_special_editor(owner_type, field_name)
 
 
 def should_hide_ui_parameter(request: UIParameterVisibilityRequest) -> bool:

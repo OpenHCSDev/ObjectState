@@ -11,7 +11,7 @@ from abc import ABC
 from contextlib import contextmanager
 from dataclasses import MISSING, dataclass, field, fields, is_dataclass, make_dataclass
 from functools import lru_cache
-from typing import Any, Callable, Dict, List, Optional, Tuple, Type, TypeVar, Union, get_type_hints
+from typing import Any, Callable, Dict, List, Optional, Tuple, Type, get_type_hints
 
 from python_introspect import (
     make_optional,
@@ -465,28 +465,6 @@ def is_global_config_type(config_type: Type) -> bool:
         True if the type is marked as a global config, False otherwise
     """
     return config_type in _GLOBAL_CONFIG_TYPES
-
-
-def is_global_config_instance(config_instance: Any) -> bool:
-    """
-    Check if a config instance is an instance of a global config class.
-
-    GENERIC SCOPE RULE: Use this instead of hardcoding isinstance checks like:
-        if isinstance(config, GlobalPipelineConfig):
-
-    Instead use:
-        if is_global_config_instance(config):
-
-    Or use the virtual base class:
-        if isinstance(config, GlobalConfigBase):
-
-    Args:
-        config_instance: The config instance to check
-
-    Returns:
-        True if the instance is of a global config type, False otherwise
-    """
-    return is_global_config_type(type(config_instance))
 
 
 def get_lazy_type_for_base(base_type: Type) -> Optional[Type]:
@@ -1177,29 +1155,6 @@ def resolve_lazy_configurations_for_serialization(data: Any) -> Any:
     else:
         # Primitive type or unknown structure - return as-is
         return resolved_data
-
-
-# Generic dataclass editing with configurable value preservation
-T = TypeVar('T')
-
-
-def create_dataclass_for_editing(dataclass_type: Type[T], source_config: Any, preserve_values: bool = False, context_provider: Optional[Callable[[Any], None]] = None) -> T:
-    """Create dataclass for editing with configurable value preservation."""
-    if not is_dataclass(dataclass_type):
-        raise ValueError(f"{dataclass_type} must be a dataclass")
-
-    # Set up context if provider is given (e.g., thread-local storage)
-    if context_provider:
-        context_provider(source_config)
-
-    field_values = {
-        f.name: (getattr(source_config, f.name) if preserve_values
-                else f.type() if is_dataclass(f.type) and has_lazy_resolution(f.type)
-                else None)
-        for f in fields(dataclass_type)
-    }
-
-    return dataclass_type(**field_values)
 
 
 
