@@ -479,39 +479,6 @@ def get_normalized_stack():
     return normalized
 
 
-def get_types_before_in_stack(target_type):
-    """
-    Get all non-global types that come before target_type in the hierarchy.
-
-    First tries the active context_type_stack (for resolution during config_context),
-    then falls back to the known hierarchy registry (for cross-window updates).
-
-    Args:
-        target_type: The type to find ancestors for (will be normalized)
-
-    Returns:
-        List of base types that come before target_type in the hierarchy.
-        Empty list if no ancestors found.
-    """
-    # First try active context stack
-    normalized_stack = get_normalized_stack()
-    if normalized_stack:
-        target_base = _normalize_type(target_type)
-
-        # Find target's position
-        target_index = -1
-        for i, base_t in enumerate(normalized_stack):
-            if base_t == target_base:
-                target_index = i
-                break
-
-        if target_index > 0:
-            return normalized_stack[:target_index]
-
-    # Fall back to known hierarchy registry
-    return get_ancestors_from_hierarchy(target_type)
-
-
 def is_ancestor_in_context(ancestor_type, descendant_type):
     """
     Check if ancestor_type comes before descendant_type in the context hierarchy.
@@ -557,22 +524,6 @@ def is_ancestor_in_context(ancestor_type, descendant_type):
     ancestors = get_ancestors_from_hierarchy(descendant_type)
     # Check if ancestor_type OR its normalized form is in the ancestor list
     return ancestor_type in ancestors or ancestor_base in [_normalize_type(a) for a in ancestors]
-
-
-def is_same_type_in_context(type_a, type_b):
-    """
-    Check if two types are the same when normalized.
-
-    Handles lazy vs base type equivalence.
-
-    Args:
-        type_a: First type to compare
-        type_b: Second type to compare
-
-    Returns:
-        True if both types normalize to the same base type.
-    """
-    return _normalize_type(type_a) == _normalize_type(type_b)
 
 
 # ============================================================================
@@ -700,45 +651,6 @@ def get_current_temp_global():
         Current merged global config or None
     """
     return current_temp_global.get(None)
-
-
-# Utility functions for debugging and introspection
-
-def get_context_info() -> Dict[str, Any]:
-    """
-    Get information about current context for debugging.
-    
-    Returns:
-        Dict with context information including type, field count, etc.
-    """
-    current = get_current_temp_global()
-    if current is None:
-        return {"active": False}
-        
-    return {
-        "active": True,
-        "type": type(current).__name__,
-        "field_count": len(fields(current)) if is_dataclass_instance(current) else 0,
-        "non_none_fields": sum(1 for f in fields(current) 
-                              if getattr(current, f.name) is not None) if is_dataclass_instance(current) else 0
-    }
-
-
-def extract_all_configs_from_context() -> Dict[type, Any]:
-    """
-    Extract all *_config attributes from current context.
-
-    This is used by the resolution system to get all available configs
-    for cross-dataclass inheritance resolution.
-
-    Returns:
-        Dict of config type -> config instance.
-    """
-    current = get_current_temp_global()
-    if current is None:
-        return {}
-
-    return extract_all_configs(current)
 
 
 @functools.cache

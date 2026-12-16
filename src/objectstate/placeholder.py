@@ -7,87 +7,17 @@ using contextvars-based context management.
 
 from typing import Any, Optional
 import dataclasses
-import logging
 
 from objectstate.field_access import is_dataclass_instance
-from objectstate.lazy_factory import has_lazy_resolution
-
-logger = logging.getLogger(__name__)
-
-
-# _has_concrete_field_override moved to dual_axis_resolver_recursive.py
-# Placeholder service should not contain inheritance logic
 
 
 class LazyDefaultPlaceholderService:
     """
-    Simplified placeholder service using new contextvars system.
-    
-    Provides consistent placeholder pattern for lazy configuration classes
-    using the same resolution mechanism as the compiler.
+    Placeholder text formatter for resolved configuration values.
     """
-    
+
     PLACEHOLDER_PREFIX = "Default"
     NONE_VALUE_TEXT = "(none)"
-
-    @staticmethod
-    def get_lazy_resolved_placeholder(
-        dataclass_type: type,
-        field_name: str,
-        placeholder_prefix: Optional[str] = None,
-        context_obj: Optional[Any] = None
-    ) -> Optional[str]:
-        """
-        Get placeholder text using the new contextvars system.
-
-        Args:
-            dataclass_type: The dataclass type to resolve for
-            field_name: Name of the field to resolve
-            placeholder_prefix: Optional prefix for placeholder text
-            context_obj: Optional context object (orchestrator, step, dataclass instance, etc.) - unused since context should be set externally
-
-        Returns:
-            Formatted placeholder text or None if no resolution possible
-        """
-        prefix = placeholder_prefix or LazyDefaultPlaceholderService.PLACEHOLDER_PREFIX
-
-        if not has_lazy_resolution(dataclass_type):
-            # Non-lazy type - use direct class default
-            return LazyDefaultPlaceholderService._get_class_default_placeholder(
-                dataclass_type, field_name, prefix
-            )
-
-        # Create instance and let lazy __getattribute__ handle context resolution
-        try:
-            instance = dataclass_type()
-            resolved_value = getattr(instance, field_name)
-            return LazyDefaultPlaceholderService._format_placeholder_text(resolved_value, prefix)
-        except Exception as e:
-            logger.debug(f"Failed to resolve {dataclass_type.__name__}.{field_name}: {e}")
-            # Fallback to class default
-            class_default = LazyDefaultPlaceholderService._get_class_default_value(dataclass_type, field_name)
-            return LazyDefaultPlaceholderService._format_placeholder_text(class_default, prefix)
-
-    @staticmethod
-    def _get_class_default_placeholder(dataclass_type: type, field_name: str, prefix: str) -> Optional[str]:
-        """Get placeholder for non-lazy dataclasses using class defaults."""
-        try:
-            # Use object.__getattribute__ to avoid triggering lazy __getattribute__ recursion
-            class_default = object.__getattribute__(dataclass_type, field_name)
-            if class_default is not None:
-                return LazyDefaultPlaceholderService._format_placeholder_text(class_default, prefix)
-        except AttributeError:
-            pass
-        return None
-
-    @staticmethod
-    def _get_class_default_value(dataclass_type: type, field_name: str) -> Any:
-        """Get class default value for a field."""
-        try:
-            # Use object.__getattribute__ to avoid triggering lazy __getattribute__ recursion
-            return object.__getattribute__(dataclass_type, field_name)
-        except AttributeError:
-            return None
 
     @staticmethod
     def _format_placeholder_text(resolved_value: Any, prefix: str) -> Optional[str]:

@@ -20,7 +20,7 @@ from types import FunctionType
 from typing import Any, Optional
 
 from objectstate.dual_axis_resolver import ResolvedField
-from objectstate.field_access import DataclassFieldAccess, DottedFieldPath, is_dataclass_instance
+from objectstate.field_access import DottedFieldPath, is_dataclass_instance
 from objectstate.construction_binding import (
     DelegatedStateBinding,
     DirectStateBinding,
@@ -1428,43 +1428,11 @@ class ObjectState:
 
         return None
 
-    def resolve_for_type(self, container_type: type, field_name: str) -> Any:
-        """Resolve a field value given the container type and field name.
-
-        Convenience method for callers who have a config object but don't know
-        its path in the flat storage. Finds the path prefix for the container type
-        and constructs the full dotted path.
-
-        Args:
-            container_type: Type of the containing config (e.g., PathPlanningConfig)
-            field_name: Field name within that config (e.g., 'partition_filter')
-
-        Returns:
-            Resolved value, or None if not found
-        """
-        path_prefix = self.find_path_for_type(container_type)
-        if path_prefix is None:
-            # Type not found - try the field_name directly (top-level field)
-            return self.get_resolved_value(field_name)
-
-        full_path = f'{path_prefix}.{field_name}'
-        return self.get_resolved_value(full_path)
-
     def invalidate_cache(self) -> None:
         """Invalidate resolved cache - forces full recompute on next access."""
         self._live_resolved = None
         self._live_provenance = {}  # Provenance must be recomputed with resolved values
         self._cached_object = None  # Also invalidate cached object
-
-    def invalidate_self_and_nested(self) -> None:
-        """Invalidate this state's cache.
-
-        With flat storage, no nested states to invalidate.
-        """
-        self._live_resolved = None
-        self._live_provenance = {}  # Provenance must be recomputed with resolved values
-        self._invalid_fields.clear()  # Full invalidation, not field-level
-        self._cached_object = None
 
     def invalidate_field(self, field_name: str) -> None:
         """Mark a specific field as needing recomputation.
@@ -2729,44 +2697,3 @@ class ObjectState:
             self._cached_object_applied = True
 
         return self._cached_object
-
-    def _get_changed_params_with_types(
-        self, old_target: Any, new_target: Any
-    ) -> list[tuple[str, type, str]]:
-        """
-        Compare old and new extraction targets to find changed parameters.
-
-        Returns a list of tuples: (param_name, container_type, leaf_field_name)
-        """
-        changed_params = []
-
-        # Get all parameter names from the new extraction target
-        for param_name in self.parameters.keys():
-            old_value = self._get_param_value_from_target(old_target, param_name)
-            new_value = self._get_param_value_from_target(new_target, param_name)
-
-            if old_value != new_value:
-                container_type = self.parameter_structure.owner_paths.get(param_name, type(self.object_instance))
-                leaf_field_name = DottedFieldPath(param_name).field_name
-                changed_params.append((param_name, container_type, leaf_field_name))
-
-        return changed_params
-
-    def _get_param_value_from_target(self, target: Any, param_name: str) -> Any:
-        """
-        Get a parameter value from an extraction target by dotted path.
-
-        Handles nested dataclass attributes.
-        """
-        if target is None:
-            return None
-
-        parts = param_name.split('.')
-        current = target
-
-        for part in parts:
-            if not hasattr(current, part):
-                return None
-            current = getattr(current, part)
-
-        return current

@@ -54,10 +54,6 @@ class ObjectStateEditSession(Generic[EditedObjectT]):
             )
         return cast(EditedObjectT, value)
 
-    def has_parameter(self, parameter_name: str) -> bool:
-        state = self.state
-        return state is not None and parameter_name in state.parameters
-
     def parameter_value(self, parameter_name: str):
         state = self.require_state(parameter_name)
         if parameter_name not in state.parameters:
