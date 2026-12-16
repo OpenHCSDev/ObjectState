@@ -19,9 +19,11 @@ below an edited ancestor asks about the same pair of objects, so the answer for
 a pair is kept and computed once per edit.
 """
 
+from __future__ import annotations
+
 from collections import OrderedDict
-from dataclasses import fields
-from typing import Any, NamedTuple
+from dataclasses import dataclass, fields
+from typing import Any
 
 from objectstate.field_access import is_dataclass_instance
 
@@ -30,12 +32,13 @@ FieldKey = tuple[type, str]
 # How many (old object, new object) answers are kept. Each entry holds both
 # objects, so their ids cannot be given to other objects while it is kept.
 _KEPT_PAIRS = 64
-_differing_fields_of_pair: "OrderedDict[tuple[int, int], tuple[Any, Any, frozenset[FieldKey]]]" = (
+_differing_fields_of_pair: OrderedDict[tuple[int, int], tuple[Any, Any, frozenset[FieldKey]]] = (
     OrderedDict()
 )
 
 
-class ResolutionSources(NamedTuple):
+@dataclass(frozen=True, slots=True)
+class ResolutionSources:
     """What one resolved snapshot of a state is computed from.
 
     ``global_config`` is the global config (``objectstate.global_config``), ``None``
@@ -48,10 +51,8 @@ class ResolutionSources(NamedTuple):
     global_config: Any | None
     ancestors: tuple[tuple[str, Any], ...]
 
-    def same_objects_as(self, other: "ResolutionSources | None") -> bool:
+    def same_objects_as(self, other: ResolutionSources) -> bool:
         """Whether ``other`` holds the same objects at the same scopes."""
-        if other is None:
-            return False
         if self.global_config is not other.global_config:
             return False
         if len(self.ancestors) != len(other.ancestors):
@@ -61,15 +62,12 @@ class ResolutionSources(NamedTuple):
                 return False
         return True
 
-    def fields_that_differ(self, earlier: "ResolutionSources | None") -> frozenset[FieldKey] | None:
+    def fields_that_differ(self, earlier: ResolutionSources) -> frozenset[FieldKey] | None:
         """The fields whose stored value differs between ``earlier`` and these sources.
 
-        ``None`` means every field may differ: there is no ``earlier``, other scopes
-        have a registered state, or a global config was set where none was (or the
-        reverse).
+        ``None`` means every field may differ: other scopes have a registered state,
+        or a global config was set where none was (or the reverse).
         """
-        if earlier is None:
-            return None
         if (earlier.global_config is None) != (self.global_config is None):
             return None
         if tuple(scope for scope, _ in earlier.ancestors) != tuple(

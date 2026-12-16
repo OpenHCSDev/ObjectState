@@ -553,32 +553,6 @@ LAZY_FIELD_DEBUG_TEMPLATE = "LAZY FIELD CREATION: {field_name} - original={origi
 
 LAZY_CLASS_NAME_PREFIX = "Lazy"
 
-# Legacy helper functions removed - new context system handles all resolution
-
-
-# Functional fallback strategies
-def _get_raw_field_value(obj: Any, field_name: str) -> Any:
-    """
-    Get raw field value bypassing lazy property getters to prevent infinite recursion.
-
-    Uses object.__getattribute__() to access stored values directly without triggering
-    lazy resolution, which would create circular dependencies in the resolution chain.
-
-    Args:
-        obj: Object to get field from
-        field_name: Name of field to access
-
-    Returns:
-        Raw field value or None if field doesn't exist
-
-    Raises:
-        AttributeError: If field doesn't exist (fail-loud behavior)
-    """
-    try:
-        return object.__getattribute__(obj, field_name)
-    except AttributeError:
-        return None
-
 
 def bind_lazy_resolution_to_class(cls: Type) -> None:
     """

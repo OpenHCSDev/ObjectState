@@ -23,7 +23,7 @@ from objectstate import (
     set_global_config,
 )
 from objectstate.context_manager import get_base_global_config, get_context_layer_stack
-from objectstate.dual_axis_resolver import resolve_with_provenance
+from objectstate.dual_axis_resolver import ResolvedField, resolve_with_provenance
 
 
 @dataclass
@@ -84,7 +84,7 @@ def test_attribute_read_and_provenance_agree_when_a_layer_has_no_scope_id():
             resolved = resolve_with_provenance(LazyWellFilterConfig, "well_filter")
 
     assert read == 2
-    assert resolved == (2, None, WellFilterConfig)
+    assert resolved == ResolvedField(2, None, WellFilterConfig)
 
 
 def test_layers_entered_without_scope_ids_supply_values_with_their_type():
@@ -100,9 +100,9 @@ def test_layers_entered_without_scope_ids_supply_values_with_their_type():
 
     assert reads == {"well_filter": 1, "mode": "include", "suffix": "_out"}
     assert resolved == {
-        "well_filter": (1, "", WellFilterConfig),
-        "mode": ("include", "", WellFilterConfig),
-        "suffix": ("_out", None, PathPlanningConfig),
+        "well_filter": ResolvedField(1, "", WellFilterConfig),
+        "mode": ResolvedField("include", "", WellFilterConfig),
+        "suffix": ResolvedField("_out", None, PathPlanningConfig),
     }
 
 
@@ -177,9 +177,10 @@ def test_attribute_read_equals_what_object_state_reports(arrangement):
     with build_context_stack(step, ancestors, scope_id, use_live=False):
         reads = {name: getattr(step.path_planning_config, name) for name in LEAF_FIELDS}
         sources = {
-            name: resolve_with_provenance(LazyPathPlanningConfig, name)[1:]
+            name: (resolved.source_scope, resolved.source_type)
             for name in LEAF_FIELDS
             if object.__getattribute__(step.path_planning_config, name) is None
+            for resolved in (resolve_with_provenance(LazyPathPlanningConfig, name),)
         }
 
     reported, provenance = ObjectState.resolve_saved_object(
@@ -273,8 +274,8 @@ def test_answers_survive_another_thread_entering_and_leaving_a_context():
 
     assert errors == []
     first, other, second = answers
-    assert first == (1, "", WellFilterConfig)
-    assert other == (7, "other", PathPlanningConfig)
+    assert first == ResolvedField(1, "", WellFilterConfig)
+    assert other == ResolvedField(7, "other", PathPlanningConfig)
     # The very object computed before the other thread's context came and went.
     assert second is first
 

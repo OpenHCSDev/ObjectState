@@ -879,6 +879,8 @@ class ObjectState:
         itself has no outside source. ``None`` means every field.
         """
         resolved_from = self._resolved_from.get(use_saved)
+        if resolved_from is None:
+            return None
         if sources.same_objects_as(resolved_from):
             return set()
         differing = sources.fields_that_differ(resolved_from)
@@ -1122,11 +1124,10 @@ class ObjectState:
         )
 
         # EARLY EXIT: No change, no invalidation, no flash
-        absent = object()
         changed_child_params = {
             child_path
             for child_path, child_value in child_updates.items()
-            if self.parameters.get(child_path, absent) != child_value
+            if self.parameters.get(child_path, MISSING) != child_value
         } | retired_params
         changed_ancestor_params = {
             ancestor_path
@@ -1189,10 +1190,19 @@ class ObjectState:
             assert previous_resolved is not None
             self._live_resolved = self._compute_resolved_snapshot()
             self._invalid_fields.clear()
-            changed_paths = {
-                path for path in previous_resolved.keys() | self._live_resolved.keys()
-                if previous_resolved.get(path, absent) != self._live_resolved.get(path, absent)
-            } | shape_changes | changed_before_the_edit
+            changed_resolved_values = {
+                path: (
+                    previous_resolved.get(path, MISSING),
+                    self._live_resolved.get(path, MISSING),
+                )
+                for path in previous_resolved.keys() | self._live_resolved.keys()
+                if previous_resolved.get(path, MISSING) != self._live_resolved.get(path, MISSING)
+            }
+            changed_paths = (
+                self.notification_fields_for_value_changes(changed_resolved_values)
+                | shape_changes
+                | changed_before_the_edit
+            )
         else:
             changed_paths = self._ensure_live_resolved(notify_flash=False) | changed_before_the_edit
         for changed_param in changed_semantic_params:
@@ -1751,7 +1761,10 @@ class ObjectState:
                     field_name = DottedFieldPath(dotted_path).field_name
 
                     # Use resolve_with_provenance for SINGLE walk that gets both value AND source
-                    value, source_scope_id, source_type = resolve_with_provenance(container_type, field_name)
+                    resolved_field = resolve_with_provenance(container_type, field_name)
+                    value = resolved_field.value
+                    source_scope_id = resolved_field.source_scope
+                    source_type = resolved_field.source_type
 
                     old_val = self._live_resolved.get(dotted_path)
                     if old_val != value:
@@ -2130,11 +2143,15 @@ class ObjectState:
 
                     if raw_value is None:
                         # Field needs resolution - use combined resolve + provenance walk
-                        resolved_val, source_scope, source_type = resolve_with_provenance(container_type, field_name)
+                        resolved_field = resolve_with_provenance(container_type, field_name)
+                        resolved_val = resolved_field.value
                         snapshot[dotted_path] = resolved_val
 
                         # Keep provenance in the same epoch as the resolved value.
-                        provenance[dotted_path] = (source_scope, source_type)
+                        provenance[dotted_path] = (
+                            resolved_field.source_scope,
+                            resolved_field.source_type,
+                        )
                     else:
                         # Field has concrete local value - no resolution needed
                         resolved_val = raw_value
@@ -2279,17 +2296,10 @@ class ObjectState:
             state = ObjectStateRegistry._states.get(descendant_scope)
             if state is not None:
                 logger.debug(f"🔧 mark_saved: Processing descendant state scope={descendant_scope!r}, obj_type={type(state.object_instance).__name__}")
-                logger.debug(f"🐛 mark_saved descendant: _saved_parameters is None={state._saved_parameters is None}, parameters is None={state.parameters is None}")
                 # Log dirty fields BEFORE recompute
                 logger.debug(f"🔧 mark_saved: BEFORE recompute - dirty_fields={state._dirty_fields}, _saved_resolved_keys={list(state._saved_resolved.keys())[:3]}")
                 # Recompute descendant's saved_resolved using new ancestor saved values
-                try:
-                    state._saved_resolved = state._compute_resolved_snapshot(use_saved=True)
-                except AttributeError as e:
-                    logger.error(f"🐛 mark_saved descendant: ERROR in _compute_resolved_snapshot for scope={descendant_scope!r}! Error: {e}")
-                    logger.error(f"🐛 mark_saved descendant: state._saved_parameters type={type(state._saved_parameters).__name__}, is None={state._saved_parameters is None}")
-                    logger.error(f"🐛 mark_saved descendant: state.parameters type={type(state.parameters).__name__}, is None={state.parameters is None}")
-                    raise
+                state._saved_resolved = state._compute_resolved_snapshot(use_saved=True)
                 # Sync materialized state so dirty fields are recalculated
                 state._sync_materialized_state()
                 # Log dirty fields AFTER recompute

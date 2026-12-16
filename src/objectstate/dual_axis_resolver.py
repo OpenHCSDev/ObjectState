@@ -10,13 +10,14 @@ The resolver is completely generic and has no application-specific dependencies.
 
 import functools
 import logging
-from dataclasses import MISSING, fields, is_dataclass
-from typing import Any, NamedTuple
+from dataclasses import MISSING, dataclass, fields, is_dataclass
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
 
-class ResolvedField(NamedTuple):
+@dataclass(frozen=True, slots=True)
+class ResolvedField:
     """What a field resolves to in one context, with the layer that supplied it.
 
     ``source_scope`` is the scope id of the supplying layer and ``source_type`` the

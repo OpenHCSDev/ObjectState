@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import Any, TYPE_CHECKING
 
@@ -76,6 +76,13 @@ class StateConstructionBinding(ABC):
         )
         prepared._parent_field_name = self.parent_field
         return prepared
+
+    def resolve_parent(self, states: Mapping[str, ObjectState]) -> ObjectState | None:
+        """Look up this binding's registered parent state, if one is declared."""
+
+        if self.parent_scope is None:
+            return None
+        return states[self.parent_scope]
 
     def validate_scope_membership(
         self, prepared: ObjectState, available: Collection[str]

@@ -127,10 +127,10 @@ class ObjectStateMetadataStore(dict):
         self._validate_contracts(operation="snapshot")
         return copy.deepcopy(dict(self))
 
-    def __copy__(self) -> "ObjectStateMetadataStore":
+    def __copy__(self) -> ObjectStateMetadataStore:
         return ObjectStateMetadataStore(self.scope_id, dict(self))
 
-    def __deepcopy__(self, memo: dict[int, Any]) -> "ObjectStateMetadataStore":
+    def __deepcopy__(self, memo: dict[int, Any]) -> ObjectStateMetadataStore:
         copied = ObjectStateMetadataStore(self.scope_id)
         memo[id(self)] = copied
         copied.update(copy.deepcopy(dict(self), memo))
@@ -142,7 +142,7 @@ class ObjectStateMetadataStore(dict):
         *,
         scope_id: str | None,
         metadata: Mapping[str, Any],
-    ) -> "ObjectStateMetadataStore":
+    ) -> ObjectStateMetadataStore:
         ObjectStateMetadataContractRegistry.validate_mapping(
             scope_id=scope_id,
             metadata=metadata,

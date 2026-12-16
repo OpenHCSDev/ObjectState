@@ -860,7 +860,8 @@ def test_lazy_object_no_state_owns_resolves_against_the_entered_context(step_und
 
         def reads_the_entered_context() -> None:
             assert (plain.value, Holder().settings.other) == ("ambient", "ambient other")
-            assert tuple(resolve_with_provenance(LazySettings, "value")) == (
+            resolved = resolve_with_provenance(LazySettings, "value")
+            assert (resolved.value, resolved.source_scope, resolved.source_type) == (
                 "ambient",
                 AMBIENT,
                 Settings,
