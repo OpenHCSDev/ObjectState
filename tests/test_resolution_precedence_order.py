@@ -146,7 +146,12 @@ def _reads(sites: frozenset[Site]) -> Reads:
     with build_context_stack(step, ancestors, STEP, use_live=False):
         stored = object.__getattribute__(step.leaf_config, "value")
         attribute = step.leaf_config.value
-        resolver = tuple(resolve_with_provenance(LazyLeaf, "value"))
+        resolved_field = resolve_with_provenance(LazyLeaf, "value")
+        resolver = (
+            resolved_field.value,
+            resolved_field.source_scope,
+            resolved_field.source_type,
+        )
 
     resolved_step, provenance = ObjectState.resolve_saved_object(
         step, scope_id=STEP, ancestor_objects_with_scopes=ancestors

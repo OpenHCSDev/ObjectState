@@ -53,7 +53,7 @@ class ObjectStateTransactionCheckpoint:
     @classmethod
     def capture(
         cls, state: ObjectState, *, preserve_value_identity: bool = False
-    ) -> "ObjectStateTransactionCheckpoint":
+    ) -> ObjectStateTransactionCheckpoint:
         """Capture the exact local state before a fallible transaction."""
 
         copied = cls._checkpoint_mappings(

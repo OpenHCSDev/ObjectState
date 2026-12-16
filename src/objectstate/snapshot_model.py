@@ -11,6 +11,9 @@ Design Philosophy: Correct by Construction
 - Direct attribute access (no getattr fallbacks)
 """
 
+from __future__ import annotations
+
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field, fields
 from typing import Dict, Optional
 from objectstate.construction_binding import StateConstructionBinding
@@ -56,7 +59,7 @@ class Snapshot:
         all_states: Dict[str, StateSnapshot],
         triggering_scope: Optional[str] = None,
         parent_id: Optional[str] = None,
-    ) -> "Snapshot":
+    ) -> Snapshot:
         """Create a new snapshot with auto-generated ID and timestamp."""
         return cls(
             id=str(uuid.uuid4()),
@@ -66,6 +69,10 @@ class Snapshot:
             parent_id=parent_id,
             all_states=all_states,
         )
+
+    def has_valid_parent(self, snapshots: Mapping[str, Snapshot]) -> bool:
+        """Whether this snapshot is either a root or links to a known parent."""
+        return self.parent_id is None or self.parent_id in snapshots
 
     def to_dict(self) -> Dict:
         """Export the typed snapshot document payload."""
@@ -79,7 +86,7 @@ class Snapshot:
         }
 
     @classmethod
-    def from_dict(cls, data: Dict) -> "Snapshot":
+    def from_dict(cls, data: Dict) -> Snapshot:
         """Import a typed snapshot document payload."""
         state_fields = fields(StateSnapshot)
         all_states = {
@@ -110,6 +117,6 @@ class Timeline:
         return asdict(self)
 
     @classmethod
-    def from_dict(cls, data: Dict) -> "Timeline":
+    def from_dict(cls, data: Dict) -> Timeline:
         """Require all declared fields and ignore unknown document keys."""
         return cls(**{item.name: data[item.name] for item in fields(cls)})

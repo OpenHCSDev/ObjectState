@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, fields as dataclass_fields
 from enum import Enum
 from typing import Generic, TypeVar
@@ -23,9 +24,24 @@ MISSING = MissingValue()
 class StructuralSegmentKind(str, Enum):
     """Closed segment kinds for structural value paths."""
 
-    DATACLASS_FIELD = "dataclass_field"
-    SEQUENCE_INDEX = "sequence_index"
-    MAPPING_KEY = "mapping_key"
+    _format_segment: Callable[[str | int], str]
+
+    def __new__(
+        cls,
+        wire_value: str,
+        format_segment: Callable[[str | int], str],
+    ) -> StructuralSegmentKind:
+        member = str.__new__(cls, wire_value)
+        member._value_ = wire_value
+        member._format_segment = format_segment
+        return member
+
+    DATACLASS_FIELD = ("dataclass_field", lambda value: f".{value}")
+    SEQUENCE_INDEX = ("sequence_index", lambda value: f"[{value}]")
+    MAPPING_KEY = ("mapping_key", lambda value: f"[{value!r}]")
+
+    def format_segment(self, value: str | int) -> str:
+        return self._format_segment(value)
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,7 +58,7 @@ class StructuralValuePath:
 
     segments: tuple[StructuralPathSegment, ...] = ()
 
-    def child_field(self, name: str) -> "StructuralValuePath":
+    def child_field(self, name: str) -> StructuralValuePath:
         return StructuralValuePath(
             self.segments
             + (
@@ -53,7 +69,7 @@ class StructuralValuePath:
             )
         )
 
-    def child_index(self, index: int) -> "StructuralValuePath":
+    def child_index(self, index: int) -> StructuralValuePath:
         return StructuralValuePath(
             self.segments
             + (
@@ -65,18 +81,13 @@ class StructuralValuePath:
         )
 
     def display_suffix(self) -> str:
-        suffix = ""
-        for segment in self.segments:
-            if segment.kind is StructuralSegmentKind.DATACLASS_FIELD:
-                suffix += f".{segment.value}"
-            elif segment.kind is StructuralSegmentKind.SEQUENCE_INDEX:
-                suffix += f"[{segment.value}]"
-            elif segment.kind is StructuralSegmentKind.MAPPING_KEY:
-                suffix += f"[{segment.value!r}]"
-        return suffix
+        return "".join(
+            segment.kind.format_segment(segment.value)
+            for segment in self.segments
+        )
 
     @classmethod
-    def from_display_suffix(cls, suffix: str) -> "StructuralValuePath":
+    def from_display_suffix(cls, suffix: str) -> StructuralValuePath:
         """Parse a suffix emitted by :meth:`display_suffix`."""
 
         if not suffix:
@@ -121,7 +132,7 @@ class StructuralFieldPath:
     relative_path: StructuralValuePath
 
     @classmethod
-    def from_display_path(cls, field_path: str) -> "StructuralFieldPath | None":
+    def from_display_path(cls, field_path: str) -> StructuralFieldPath | None:
         """Parse a display path emitted from an owner path plus structural suffix."""
 
         first_sequence_index = field_path.find("[")

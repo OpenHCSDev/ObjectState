@@ -22,6 +22,9 @@ class DottedFieldPath:
 
     value: str
 
+    def __str__(self) -> str:
+        return self.value
+
     @property
     def parts(self) -> tuple[str, ...]:
         if self.value == "":
@@ -35,13 +38,13 @@ class DottedFieldPath:
         return self.parts[-1] if self.parts else ""
 
     @property
-    def parent(self) -> "DottedFieldPath":
+    def parent(self) -> DottedFieldPath:
         """The immediate container; a root field and the root both have an empty parent."""
 
         return DottedFieldPath(self.value.rpartition(".")[0])
 
     @property
-    def lineage(self) -> tuple["DottedFieldPath", ...]:
+    def lineage(self) -> tuple[DottedFieldPath, ...]:
         """This field followed by its parents, nearest first, excluding the empty root."""
 
         paths = []
@@ -51,36 +54,36 @@ class DottedFieldPath:
             path = path.parent
         return tuple(paths)
 
-    def child(self, field_name: str) -> "DottedFieldPath":
+    def child(self, field_name: str) -> DottedFieldPath:
         if self.value == "":
             return DottedFieldPath(field_name)
         return DottedFieldPath(f"{self.value}.{field_name}")
 
-    def contains_path(self, candidate: str | "DottedFieldPath") -> bool:
+    def contains_path(self, candidate: str | DottedFieldPath) -> bool:
         """Return whether this field path owns a dotted or structural display path."""
 
-        candidate_value = candidate.value if isinstance(candidate, DottedFieldPath) else candidate
+        candidate_value = str(candidate)
         return (
             candidate_value == self.value
             or candidate_value.startswith(f"{self.value}.")
             or candidate_value.startswith(f"{self.value}[")
         )
 
-    def contains_any(self, candidates: Iterable[str | "DottedFieldPath"]) -> bool:
+    def contains_any(self, candidates: Iterable[str | DottedFieldPath]) -> bool:
         """Return whether this field path owns any candidate display path."""
 
         return any(self.contains_path(candidate) for candidate in candidates)
 
-    def intersects_path(self, other: str | "DottedFieldPath") -> bool:
+    def intersects_path(self, other: str | DottedFieldPath) -> bool:
         """Return whether this path and another path overlap in either direction."""
 
-        other_path = other if isinstance(other, DottedFieldPath) else DottedFieldPath(other)
+        other_path = DottedFieldPath(str(other))
         return self.contains_path(other_path) or other_path.contains_path(self)
 
-    def direct_child_name(self, candidate: str | "DottedFieldPath") -> str | None:
+    def direct_child_name(self, candidate: str | DottedFieldPath) -> str | None:
         """Return the direct dotted child field owned by this path, when one exists."""
 
-        candidate_value = candidate.value if isinstance(candidate, DottedFieldPath) else candidate
+        candidate_value = str(candidate)
         prefix = f"{self.value}." if self.value else ""
         if not candidate_value.startswith(prefix):
             return None
@@ -146,10 +149,7 @@ class DataclassFieldAccess:
 
     @classmethod
     def raw_path(cls, root, field_path: str | DottedFieldPath):
-        if isinstance(field_path, DottedFieldPath):
-            path = field_path
-        else:
-            path = DottedFieldPath(field_path)
+        path = DottedFieldPath(str(field_path))
 
         current = root
         for part in path.parts:

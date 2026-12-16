@@ -3,6 +3,9 @@ ObjectStateRegistry: Singleton registry of all ObjectState instances.
 Replaces LiveContextService._active_form_managers as the single source of truth.
 """
 
+from __future__ import annotations
+
+from collections.abc import Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, replace
@@ -55,7 +58,7 @@ class SnapshotReach:
     held: list
     capture: object = None
 
-    def of(self, capture: object) -> "SnapshotReach":
+    def of(self, capture: object) -> SnapshotReach:
         return SnapshotReach(self.identities, self.held, capture)
 
 
@@ -85,15 +88,21 @@ class TimeTravelTransaction:
     snapshot_scopes: Set[str]
     current_scopes: Set[str]
 
+    def source_snapshot(self, snapshots: Mapping[str, Snapshot]) -> Snapshot | None:
+        """Resolve the source snapshot from ``snapshots``, if one was active."""
+        if self.source_snapshot_id is None:
+            return None
+        return snapshots.get(self.source_snapshot_id)
+
 
 @dataclass(frozen=True)
 class PreparedStateRestore:
     """Prevalidated construction and historical values for one scope."""
 
     snapshot: StateSnapshot
-    state: "ObjectState"
-    schema: "ObjectState"
-    diff: "TimeTravelStateDiff"
+    state: ObjectState
+    schema: ObjectState
+    diff: TimeTravelStateDiff
     construction_changed: bool
 
 
@@ -144,7 +153,7 @@ class TimeTravelChangeSet:
     scope_changes: Dict[str, TimeTravelScopeChange]
 
     def states_needing_navigation(
-        self, states: dict[str, 'ObjectState']
+        self, states: dict[str, ObjectState]
     ) -> list[TimeTravelStateEntry]:
         """Return the registered states this restore changed, as completion callbacks take them."""
         return [
@@ -179,6 +188,22 @@ class AtomicBlock:
     entry_signature: RegistryMutationSignature
     depth: int = 1
     snapshot_requested: bool = False
+    token: Token[AtomicBlock | None] | None = None
+
+    def request_snapshot(self, scope_id: str | None) -> None:
+        """Mark this block as needing a coalesced snapshot, latching the first scope."""
+        self.snapshot_requested = True
+        if self.triggering_scope is None:
+            self.triggering_scope = scope_id
+
+    def leave(self) -> bool:
+        """Leave one nesting level; return whether this closed the active block."""
+        self.depth -= 1
+        still_current = _atomic_block.get() is self
+        if self.depth == 0 and self.token is not None:
+            _atomic_block.reset(self.token)
+            self.token = None
+        return self.depth == 0 and still_current
 
 
 # Which block, and how many deferrals, the running context is inside. These
@@ -216,19 +241,19 @@ class ObjectStateRegistry:
     Thread safety: the process-wide stores above are not synchronized; callers
     that mutate the registry from several threads must serialize those calls.
     """
-    _states: Dict[str, 'ObjectState'] = {}  # Keys are always strings (None normalized to "")
+    _states: Dict[str, ObjectState] = {}  # Keys are always strings (None normalized to "")
 
     # Registration lifecycle callbacks - UI subscribes to sync list items with ObjectState lifecycle
     # Callbacks receive (scope_id: str, object_state: ObjectState)
-    _on_register_callbacks: List[Callable[[str, 'ObjectState'], None]] = []
-    _on_unregister_callbacks: List[Callable[[str, 'ObjectState'], None]] = []
+    _on_register_callbacks: List[Callable[[str, ObjectState], None]] = []
+    _on_unregister_callbacks: List[Callable[[str, ObjectState], None]] = []
     _deferred_invalidations: Set[DeferredFieldInvalidation] = set()
     _snapshot_dirty_scopes: Set[str] = set()
     # The objects each scope's values reached when it was last captured, with the capture
     # they belong to. A scope left clean since keeps that capture in the next snapshot and
     # reaches the same objects, so a snapshot walks only the scopes it captures to find
     # which clean ones share an object with them (`_record_snapshot_internal`).
-    _snapshot_reach: dict[str, "SnapshotReach"] = {}
+    _snapshot_reach: dict[str, SnapshotReach] = {}
 
     # Time-travel completion callbacks - UI subscribes to reopen windows for dirty states
     # Callbacks receive (dirty_states, triggering_scope) where:
@@ -243,7 +268,7 @@ class ObjectStateRegistry:
     @classmethod
     def add_register_callback(
         cls,
-        callback: Callable[[str, 'ObjectState'], None],
+        callback: Callable[[str, ObjectState], None],
     ) -> ObjectStateRegistrySubscription:
         """Subscribe to registration events and return its ownership handle."""
         return cls._subscribe_callback(cls._on_register_callbacks, callback)
@@ -251,7 +276,7 @@ class ObjectStateRegistry:
     @classmethod
     def remove_register_callback(
         cls,
-        callback: Callable[[str, 'ObjectState'], None],
+        callback: Callable[[str, ObjectState], None],
     ) -> bool:
         """Unsubscribe from ObjectState registration events."""
         return cls._remove_callback(cls._on_register_callbacks, callback)
@@ -259,7 +284,7 @@ class ObjectStateRegistry:
     @classmethod
     def add_unregister_callback(
         cls,
-        callback: Callable[[str, 'ObjectState'], None],
+        callback: Callable[[str, ObjectState], None],
     ) -> ObjectStateRegistrySubscription:
         """Subscribe to unregistration events and return its ownership handle."""
         return cls._subscribe_callback(cls._on_unregister_callbacks, callback)
@@ -267,7 +292,7 @@ class ObjectStateRegistry:
     @classmethod
     def remove_unregister_callback(
         cls,
-        callback: Callable[[str, 'ObjectState'], None],
+        callback: Callable[[str, ObjectState], None],
     ) -> bool:
         """Unsubscribe from ObjectState unregistration events."""
         return cls._remove_callback(cls._on_unregister_callbacks, callback)
@@ -383,12 +408,12 @@ class ObjectStateRegistry:
                 logger.warning(f"Error in {role} callback: {e}")
 
     @classmethod
-    def _fire_register_callbacks(cls, scope_key: str, state: 'ObjectState') -> None:
+    def _fire_register_callbacks(cls, scope_key: str, state: ObjectState) -> None:
         """Fire all registered callbacks for ObjectState registration."""
         cls._fire_callbacks(cls._on_register_callbacks, "register", scope_key, state)
 
     @classmethod
-    def _fire_unregister_callbacks(cls, scope_key: str, state: 'ObjectState') -> None:
+    def _fire_unregister_callbacks(cls, scope_key: str, state: ObjectState) -> None:
         """Fire all registered callbacks for ObjectState unregistration."""
         cls._fire_callbacks(cls._on_unregister_callbacks, "unregister", scope_key, state)
 
@@ -403,7 +428,7 @@ class ObjectStateRegistry:
         return ScopeKey(scope_id)
 
     @classmethod
-    def register(cls, state: 'ObjectState', _skip_snapshot: bool = False) -> None:
+    def register(cls, state: ObjectState, _skip_snapshot: bool = False) -> None:
         """Register an ObjectState in the registry.
 
         Args:
@@ -431,7 +456,7 @@ class ObjectStateRegistry:
         # snapshot around the mutation.
 
     @classmethod
-    def unregister(cls, state: 'ObjectState', _skip_snapshot: bool = False) -> None:
+    def unregister(cls, state: ObjectState, _skip_snapshot: bool = False) -> None:
         """Unregister an ObjectState from the registry.
 
         Args:
@@ -455,7 +480,7 @@ class ObjectStateRegistry:
             # graveyard preserves state for explicit operation snapshots.
 
     @classmethod
-    def global_config_state(cls, config_type: type) -> Optional['ObjectState']:
+    def global_config_state(cls, config_type: type) -> Optional[ObjectState]:
         """The state that holds the global config of ``config_type``: the one
         registered at the global scope, when its object is of exactly that type.
 
@@ -488,7 +513,7 @@ class ObjectStateRegistry:
     @classmethod
     def registered_ancestors(
         cls, scope_id: str | None
-    ) -> tuple[tuple[ScopeKey, 'ObjectState'], ...]:
+    ) -> tuple[tuple[ScopeKey, ObjectState], ...]:
         """The states registered at the global scope, each prefix of ``scope_id`` and
         ``scope_id`` itself, least specific first.
 
@@ -553,7 +578,7 @@ class ObjectStateRegistry:
         return len(scopes_to_delete)
 
     @classmethod
-    def get_by_scope(cls, scope_id: Optional[str]) -> Optional['ObjectState']:
+    def get_by_scope(cls, scope_id: Optional[str]) -> Optional[ObjectState]:
         """Get ObjectState by scope_id.
 
         Args:
@@ -582,7 +607,7 @@ class ObjectStateRegistry:
         return state.object_instance if state else None
 
     @classmethod
-    def get_all(cls) -> List['ObjectState']:
+    def get_all(cls) -> List[ObjectState]:
         """Get all registered ObjectStates.
 
         Returns:
@@ -861,7 +886,7 @@ class ObjectStateRegistry:
     @classmethod
     def _invalidate_field_in_matching_states(
         cls,
-        state: 'ObjectState',
+        state: ObjectState,
         target_base_type: ParameterOwner,
         field_name: str,
         invalidate_saved: bool = False
@@ -929,12 +954,12 @@ class ObjectStateRegistry:
     # Limbo: ObjectStates temporarily removed during time-travel
     # When traveling to a snapshot, ObjectStates not in that snapshot are moved here.
     # When traveling forward or to head, they're restored from here.
-    _time_travel_limbo: Dict[str, 'ObjectState'] = {}
+    _time_travel_limbo: Dict[str, ObjectState] = {}
 
     # Graveyard: ObjectStates that were unregistered (deleted) but may be needed for time travel
     # Unlike limbo (cleared on diverge), graveyard persists for the session lifetime.
     # This allows time travel to snapshots that reference deleted objects.
-    _graveyard: Dict[str, 'ObjectState'] = {}
+    _graveyard: Dict[str, ObjectState] = {}
 
     # Timelines (branches): Named branches that point to a head snapshot.
     # MAIN_BRANCH is created automatically on the first snapshot.
@@ -968,11 +993,11 @@ class ObjectStateRegistry:
                 the first scoped snapshot request inside the atomic block becomes
                 the owner.
         """
-        block, token = cls._enter_atomic_block(label, scope_id)
+        block = cls._enter_atomic_block(label, scope_id)
         try:
             yield
         finally:
-            if cls._leave_atomic_block(block, token) and cls._atomic_should_record(block):
+            if block.leave() and cls._atomic_should_record(block):
                 cls.record_snapshot(block.label, block.triggering_scope)
 
     @classmethod
@@ -999,13 +1024,13 @@ class ObjectStateRegistry:
             set(cls._snapshot_dirty_scopes) if outermost else None
         )
 
-        block, token = cls._enter_atomic_block(label, scope_id)
+        block = cls._enter_atomic_block(label, scope_id)
         succeeded = False
         try:
             yield
             succeeded = True
         finally:
-            if cls._leave_atomic_block(block, token):
+            if block.leave():
                 if succeeded:
                     if cls._atomic_should_record(block):
                         cls.record_snapshot(block.label, block.triggering_scope)
@@ -1030,32 +1055,19 @@ class ObjectStateRegistry:
     @classmethod
     def _enter_atomic_block(
         cls, label: str, scope_id: str | None
-    ) -> tuple[AtomicBlock, Token[AtomicBlock | None] | None]:
+    ) -> AtomicBlock:
         """Join the running context's block, opening one when it is outside any."""
         block = cls.current_atomic_block()
         if block is not None:
             block.depth += 1
-            return block, None
+            return block
         block = AtomicBlock(
             label=label,
             triggering_scope=scope_id,
             entry_signature=cls._registry_mutation_signature(),
         )
-        return block, _atomic_block.set(block)
-
-    @classmethod
-    def _leave_atomic_block(
-        cls, block: AtomicBlock, token: Token[AtomicBlock | None] | None
-    ) -> bool:
-        """Leave ``block``; return whether that closed it, so its step is now due.
-
-        A block dropped by ``clear()`` while open is not due: its states are gone.
-        """
-        block.depth -= 1
-        still_current = _atomic_block.get() is block
-        if token is not None:
-            _atomic_block.reset(token)
-        return block.depth == 0 and still_current
+        block.token = _atomic_block.set(block)
+        return block
 
     @classmethod
     def _registry_mutation_signature(
@@ -1172,9 +1184,7 @@ class ObjectStateRegistry:
         # The atomic() context manager will call record_snapshot() when it completes
         block = cls.current_atomic_block()
         if block is not None:
-            block.snapshot_requested = True
-            if scope_id is not None and block.triggering_scope is None:
-                block.triggering_scope = scope_id
+            block.request_snapshot(scope_id)
             logger.debug(f"⏱️ ATOMIC: Deferring snapshot '{label}' (depth={block.depth})")
             return
 
@@ -1371,7 +1381,7 @@ class ObjectStateRegistry:
             state.prepare_for_snapshot_capture()
 
     @classmethod
-    def _states_by_dependency_order(cls) -> tuple[tuple[str, 'ObjectState'], ...]:
+    def _states_by_dependency_order(cls) -> tuple[tuple[str, ObjectState], ...]:
         """Return states ordered so ancestors resolve before descendants."""
 
         return tuple(
@@ -1444,11 +1454,7 @@ class ObjectStateRegistry:
         forward, the operation being redone is the target snapshot.
         """
 
-        source_snapshot = (
-            cls._snapshots.get(transaction.source_snapshot_id)
-            if transaction.source_snapshot_id is not None
-            else None
-        )
+        source_snapshot = transaction.source_snapshot(cls._snapshots)
         target_snapshot = transaction.snapshot
 
         if source_snapshot is not None:
@@ -1544,7 +1550,7 @@ class ObjectStateRegistry:
 
     @staticmethod
     def _reconcile_snapshot_schema(
-        schema: "ObjectState",
+        schema: ObjectState,
         snapshot: StateSnapshot,
     ) -> StateSnapshot:
         """Project historical values onto the declaration's current field schema.
@@ -1607,7 +1613,7 @@ class ObjectStateRegistry:
             state = restoration.state
             state_snap = restoration.snapshot
             binding = state_snap.construction
-            parent = cls._states[binding.parent_scope] if binding.parent_scope is not None else None
+            parent = binding.resolve_parent(cls._states)
             state.apply_prepared_construction(binding, restoration.schema, parent)
 
             with TimeTravelProfiler.phase("objectstate.restore_scope", scope=scope_key):
@@ -1630,7 +1636,7 @@ class ObjectStateRegistry:
         cls,
         *,
         scope_key: str,
-        state: "ObjectState",
+        state: ObjectState,
         state_snap: StateSnapshot,
         was_restored_from_limbo: bool,
         diff: TimeTravelStateDiff,
@@ -1701,7 +1707,7 @@ class ObjectStateRegistry:
     @classmethod
     def _time_travel_state_diff(
         cls,
-        state: 'ObjectState',
+        state: ObjectState,
         state_snap: StateSnapshot,
     ) -> TimeTravelStateDiff:
         current_params = state.parameters.copy() if state.parameters else {}
@@ -1758,7 +1764,7 @@ class ObjectStateRegistry:
         cls,
         *,
         scope_key: str,
-        state: 'ObjectState',
+        state: ObjectState,
         changed_values: Dict[str, Tuple[Any, Any]],
     ) -> None:
         if not changed_values:
@@ -1799,7 +1805,7 @@ class ObjectStateRegistry:
     def _apply_time_travel_meta_state(
         *,
         scope_key: str,
-        state: 'ObjectState',
+        state: ObjectState,
         meta_changed_values: Dict[str, Tuple[Any, Any]],
     ) -> None:
         state._last_changed_meta_keys = set(meta_changed_values.keys())
@@ -1809,7 +1815,7 @@ class ObjectStateRegistry:
 
     @staticmethod
     def _apply_time_travel_snapshot_state(
-        state: "ObjectState",
+        state: ObjectState,
         state_snap: StateSnapshot,
         *,
         materialize: bool = True,
@@ -1831,7 +1837,7 @@ class ObjectStateRegistry:
             state._sync_materialized_state(emit_notifications=False)
 
     @staticmethod
-    def _log_time_travel_concrete_dirty(scope_key: str, state: "ObjectState") -> None:
+    def _log_time_travel_concrete_dirty(scope_key: str, state: ObjectState) -> None:
         for param_key in set(state.parameters.keys()) | set(state._saved_parameters.keys()):
             parameter_value = state.parameters.get(param_key)
             saved_value = state._saved_parameters.get(param_key)
@@ -2263,13 +2269,11 @@ class ObjectStateRegistry:
             timeline.name: timeline for timeline in map(Timeline.from_dict, document["timelines"])
         }
         for sid, snapshot in snapshots.items():
-            if sid != snapshot.id or (
-                snapshot.parent_id is not None and snapshot.parent_id not in snapshots
-            ):
+            if sid != snapshot.id or not snapshot.has_valid_parent(snapshots):
                 raise ValueError(f"Invalid ObjectState snapshot ancestry at {sid!r}.")
         for sid, snapshot in snapshots.items():
             ancestry = set()
-            ancestor = sid
+            ancestor: str | None = sid
             while ancestor is not None:
                 if ancestor in ancestry:
                     raise ValueError(f"Cyclic ObjectState snapshot ancestry at {sid!r}.")
