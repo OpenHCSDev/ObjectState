@@ -43,15 +43,24 @@ def _resolved_dataclass_annotations(dataclass_type: type) -> Dict[str, object]:
     )
 
 
+_PRESERVED_RECREATED_DUNDERS = frozenset({"__post_init__", "__registry_key__"})
+
+
 def _recreated_dataclass_namespace(
     declared_type: type,
     recreated_name: str,
+    *,
+    bases: tuple[type, ...] = (),
 ) -> dict[str, object]:
-    """Return declaration-owned metadata for a recreated dataclass.
+    """Return declaration-owned namespace entries for a recreated dataclass.
 
     The module and qualified name are in the namespace so the class has them
     while it is being created: a metaclass that registers classes then sees the
-    declaration the class was rebuilt from, not ``abc`` or this module.
+    declaration the class was rebuilt from, not ``abc`` or this module. When
+    ``declared_type`` is replaced rather than inherited via ``bases``, carry
+    over its own non-field members (methods, classmethods, properties, class
+    vars) and lifecycle/registration dunders so recreated dataclasses never
+    silently drop behavior declared on the original class.
     """
 
     namespace: dict[str, object] = {
@@ -60,6 +69,21 @@ def _recreated_dataclass_namespace(
     }
     if recreated_name == declared_type.__name__:
         namespace["__qualname__"] = declared_type.__qualname__
+    if not any(issubclass(base, declared_type) for base in bases):
+        declared_fields = (
+            frozenset(declared_type.__dataclass_fields__)
+            if is_dataclass(declared_type)
+            else frozenset()
+        )
+        for key, value in declared_type.__dict__.items():
+            if key in declared_fields or key == "__dataclass_fields__":
+                continue
+            if key in _PRESERVED_RECREATED_DUNDERS:
+                namespace[key] = value
+                continue
+            if key.startswith("__") and key.endswith("__"):
+                continue
+            namespace[key] = value
     return namespace
 
 
@@ -177,21 +201,10 @@ def rebuild_with_none_defaults(
             # Preserve original field (copy to avoid sharing)
             field_defs.append((f.name, declared_type, copy.copy(f)))
 
-    # Collect non-dunder attributes to preserve (methods, class vars, etc.)
-    recreated_name = new_name or cls.__name__
-    namespace = _recreated_dataclass_namespace(cls, recreated_name)
-    for key, value in cls.__dict__.items():
-        if key.startswith('__') and key.endswith('__'):
-            # Skip most dunders (make_dataclass will generate them)
-            # BUT preserve lifecycle/registration declarations.
-            if key not in {"__post_init__", "__registry_key__"}:
-                continue
-        if key == '__dataclass_fields__':
-            continue  # Will be regenerated
-        namespace[key] = value
-
     # Keep original bases for isinstance() to work
     bases = cls.__bases__
+    recreated_name = new_name or cls.__name__
+    namespace = _recreated_dataclass_namespace(cls, recreated_name, bases=bases)
 
     # Check if any base is a frozen dataclass - if so, new class must also be frozen
     is_frozen = any(
@@ -220,7 +233,7 @@ def rebuild_with_none_defaults(
         new_cls = orig_metaclass(
             new_cls.__name__,
             new_cls.__bases__,
-            {**new_cls.__dict__, **_recreated_dataclass_namespace(cls, recreated_name)},
+            {**new_cls.__dict__, **_recreated_dataclass_namespace(cls, recreated_name, bases=(cls,))},
         )
 
     return _restore_recreated_dataclass_metadata(new_cls, cls)
@@ -898,6 +911,7 @@ class LazyDataclassFactory:
             namespace=_recreated_dataclass_namespace(
                 base_class,
                 lazy_class_name,
+                bases=bases,
             ),
             frozen=base_is_frozen  # Match base class frozen status
         )
@@ -1491,6 +1505,7 @@ def _inject_multiple_fields_into_dataclass(target_class: Type, configs: List[Con
         namespace=_recreated_dataclass_namespace(
             target_class,
             target_class.__name__,
+            bases=target_class.__bases__,
         ),
         frozen=target_class.__dataclass_params__.frozen
     )
