@@ -104,11 +104,3 @@ class ParameterStructure:
             self,
             **{item.name: copy.copy(getattr(self, item.name)) for item in fields(self)},
         )
-
-
-@dataclass
-class ParameterExtraction:
-    """A prepared extraction, applied atomically without creating another state."""
-
-    parameters: dict[str, object]
-    structure: ParameterStructure

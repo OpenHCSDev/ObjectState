@@ -14,7 +14,7 @@ import copy
 import logging
 from collections import ChainMap
 from collections.abc import Callable, Mapping, MutableMapping, Sequence
-from dataclasses import fields as dataclass_fields
+from dataclasses import dataclass, fields as dataclass_fields
 from dataclasses import is_dataclass
 from types import FunctionType
 from typing import Any, Optional
@@ -34,11 +34,7 @@ from objectstate.object_state_metadata import (
 from objectstate.object_state_registry import ObjectStateRegistry
 from objectstate.scope_key import ScopeKey
 from objectstate.parameter_owner import ParameterOwner
-from objectstate.parameter_structure import ParameterExtraction, ParameterStructure
-from objectstate.parameter_reconstruction import (
-    ParameterReconstruction,
-    ResolvedParameterReconstruction,
-)
+from objectstate.parameter_structure import ParameterStructure
 from objectstate.resolution_sources import ResolutionSources
 from objectstate.lazy_factory import get_base_type_for_lazy, is_global_config_type, replace_raw
 from objectstate.subfield_semantics import (
@@ -48,7 +44,63 @@ from objectstate.subfield_semantics import (
     changed_structural_leaf_paths,
 )
 from objectstate.time_travel_profile import TimeTravelProfiler
+from objectstate.ui_visibility import is_ui_hidden_config_type
 from objectstate.value_semantics import semantic_values_equal
+from python_introspect import UnifiedParameterAnalyzer
+
+@dataclass
+class ParameterReconstruction:
+    """Walk declared direct fields, never rescan the whole flat map per child."""
+
+    target: object
+    parameters: Mapping[str, object]
+    structure: ParameterStructure
+
+    def context_object(self) -> object:
+        """Bind dataclass context fields to this epoch; opaque targets keep identity."""
+        return self.at() if is_dataclass(type(self.target)) else self.target
+
+    def constructor_type(self, value: object) -> type:
+        return type(value)
+
+    def value_for(self, path: str) -> object:
+        return self.parameters[path]
+
+    def at(self, prefix: str = "") -> object:
+        value = self.parameters[prefix] if prefix else self.target
+        if prefix and not is_dataclass(type(value)):
+            return self.value_for(prefix)
+        constructor = self.constructor_type(value)
+        declarations = UnifiedParameterAnalyzer.analyze(
+            value,
+            exclude_params=self.structure.exclusions if not prefix else None,
+        )
+        owner_path = DottedFieldPath(prefix)
+        fields = {}
+        for name in declarations:
+            path = owner_path.child(name).value
+            raw_value = self.parameters[path]
+            fields[name] = (
+                self.at(path)
+                if is_dataclass(type(raw_value))
+                else self.value_for(path)
+            )
+        if not prefix:
+            fields.update(self.structure.excluded_values)
+        return constructor(**fields)
+
+
+@dataclass
+class ResolvedParameterReconstruction(ParameterReconstruction):
+    resolved_values: Mapping[str, object]
+
+    def constructor_type(self, value: object) -> type:
+        actual_type = type(value)
+        return get_base_type_for_lazy(actual_type) or actual_type
+
+    def value_for(self, path: str) -> object:
+        return self.resolved_values[path]
+
 
 logger = logging.getLogger(__name__)
 
@@ -442,24 +494,28 @@ class ObjectState:
         """
         return FieldProxy(self, '', type(self.object_instance))
 
+    def _reconstruct_resolved(self, *, use_saved: bool, param_name: str = "") -> Any:
+        self._check_and_sync_delegate()
+        if use_saved:
+            self._ensure_saved_resolved()
+            params, resolved = self._saved_parameters, self._saved_resolved
+        else:
+            self._ensure_live_resolved()
+            assert self._live_resolved is not None
+            params, resolved = self.parameters, self._live_resolved
+        if param_name and not is_dataclass(type(params.get(param_name))):
+            return resolved.get(param_name)
+        return ResolvedParameterReconstruction(
+            self._extraction_target, params, self.parameter_structure, resolved,
+        ).at(param_name)
+
     def to_resolved_object(self) -> Any:
         """Reconstruct this state as an object with live resolved values."""
-        self._check_and_sync_delegate()
-        self._ensure_live_resolved()
-        assert self._live_resolved is not None
-        return ResolvedParameterReconstruction(
-            self._extraction_target, self.parameters, self.parameter_structure,
-            self._live_resolved,
-        ).at()
+        return self._reconstruct_resolved(use_saved=False)
 
     def to_saved_resolved_object(self) -> Any:
         """Reconstruct this state as an object with saved resolved values."""
-        self._check_and_sync_delegate()
-        self._ensure_saved_resolved()
-        return ResolvedParameterReconstruction(
-            self._extraction_target, self._saved_parameters, self.parameter_structure,
-            self._saved_resolved,
-        ).at()
+        return self._reconstruct_resolved(use_saved=True)
 
     @classmethod
     def resolve_saved_object(
@@ -482,9 +538,8 @@ class ObjectState:
         target = (
             getattr(object_instance, delegate_attr) if delegate_attr else object_instance
         )
-        extracted = cls._extract_parameter_snapshot(target)
-        structure = extracted.structure
-        saved_parameters = cls._copy_parameters_for_saved_baseline(extracted.parameters)
+        extracted_parameters, structure = cls._extract_parameter_snapshot(target)
+        saved_parameters = cls._copy_parameters_for_saved_baseline(extracted_parameters)
         snapshot, provenance = cls._resolve_parameter_snapshot(
             saved_parameters,
             saved_parameters,
@@ -1031,7 +1086,7 @@ class ObjectState:
         pending_parameters: MutableMapping[str, object] = ChainMap(
             {param_name: value}, self.parameters,
         )
-        replacement = None
+        replacement_structure = None
         retired_params: set[str] = set()
         shape_changes: set[str] = set()
         child_updates = {}
@@ -1041,20 +1096,19 @@ class ObjectState:
                 if not path.startswith(prefix)
             }
             pending_parameters[param_name] = value
-            replacement = self._extract_parameter_snapshot(
+            pending_parameters, replacement_structure = self._extract_parameter_snapshot(
                 self._extraction_target,
                 exclude_params=self.parameter_structure.exclusions,
                 initial_values=pending_parameters,
             )
-            pending_parameters = replacement.parameters
             retired_params = self.parameters.keys() - pending_parameters.keys()
             shape_changes = {
                 path for path in (
                     self.parameter_structure.owner_paths.keys()
-                    | replacement.structure.owner_paths.keys()
+                    | replacement_structure.owner_paths.keys()
                 )
                 if self.parameter_structure.owner_paths.get(path)
-                != replacement.structure.owner_paths.get(path)
+                != replacement_structure.owner_paths.get(path)
             }
             child_updates = {
                 path: child for path, child in pending_parameters.items()
@@ -1089,7 +1143,7 @@ class ObjectState:
         if shape_changes or (current_value != value and not changed_child_params):
             changed_semantic_params.add(param_name)
 
-        next_structure = self.parameter_structure if replacement is None else replacement.structure
+        next_structure = self.parameter_structure if replacement_structure is None else replacement_structure
         invalidation_owners = {
             path: tuple(dict.fromkeys(
                 structure.owner_paths.get(
@@ -1131,7 +1185,7 @@ class ObjectState:
 
         # Materialize the origin once after its live context is authoritative,
         # then cascade only to descendants.
-        if replacement is not None:
+        if replacement_structure is not None:
             assert previous_resolved is not None
             self._live_resolved = self._compute_resolved_snapshot()
             self._invalid_fields.clear()
@@ -1205,64 +1259,12 @@ class ObjectState:
         return self._resolved_field(path)
 
     def get_resolved_value(self, param_name: str) -> Any:
-        """Get resolved value for a field from the bulk snapshot.
-
-        Args:
-            param_name: Field name to resolve (can be dotted path like
-                'path_planning_config.partition_filter')
-
-        Returns:
-            Resolved value from _live_resolved snapshot.
-            For dataclass container fields, returns a reconstructed dataclass instance
-            with all sub-fields populated from live resolved values.
-        """
-        # Auto-detect delegate changes before resolving values
-        self._check_and_sync_delegate()
-        self._ensure_live_resolved()
-        assert self._live_resolved is not None  # Guaranteed by _ensure_live_resolved
-
-        if is_dataclass(type(self.parameters.get(param_name))):
-            return ResolvedParameterReconstruction(
-                self._extraction_target, self.parameters, self.parameter_structure,
-                self._live_resolved,
-            ).at(param_name)
-
-        result = self._live_resolved.get(param_name)
-
-
-        return result
+        """Get resolved value for a field from the live resolved snapshot."""
+        return self._reconstruct_resolved(use_saved=False, param_name=param_name)
 
     def get_saved_resolved_value(self, param_name: str) -> Any:
-        """Get saved resolved value for a field from the saved snapshot.
-
-        Unlike get_resolved_value() which returns live values (including unsaved edits),
-        this returns the saved baseline with inheritance applied. This is useful for
-        compilation and other operations that should only consider saved state.
-
-        For container fields (dataclasses), this reconstructs the entire nested
-        dataclass with all sub-fields populated from saved resolved values.
-
-        Args:
-            param_name: Field name to resolve (can be dotted path like
-                'path_planning_config.partition_filter')
-
-        Returns:
-            Saved resolved value from _saved_resolved snapshot.
-            For dataclass fields, returns a reconstructed dataclass instance.
-        """
-        # Auto-detect delegate changes before resolving values
-        self._check_and_sync_delegate()
-
-        self._ensure_saved_resolved()
-
-        if is_dataclass(type(self._saved_parameters.get(param_name))):
-            return ResolvedParameterReconstruction(
-                self._extraction_target, self._saved_parameters, self.parameter_structure,
-                self._saved_resolved,
-            ).at(param_name)
-
-        # Return the simple value (or None if not found)
-        return self._saved_resolved.get(param_name)
+        """Get saved resolved value for a field from the saved snapshot."""
+        return self._reconstruct_resolved(use_saved=True, param_name=param_name)
 
     def subfield_semantics(
         self,
@@ -1390,10 +1392,8 @@ class ObjectState:
         method is the authority for remapping hidden source types to a visible
         field path.
         """
-        from objectstate.ui_visibility import UIVisibilityRegistry
-
         container_base = get_base_type_for_lazy(container_type) or container_type
-        if UIVisibilityRegistry.is_hidden(container_base):
+        if is_ui_hidden_config_type(container_base):
             return self._find_visible_subclass_field_path(container_base, field_name)
 
         path_prefix = self.find_path_for_type(container_type)
@@ -1407,8 +1407,6 @@ class ObjectState:
 
     def _find_visible_subclass_field_path(self, hidden_type: type, field_name: str) -> str | None:
         """Find a rendered field path for a hidden config type via a visible subclass."""
-        from objectstate.ui_visibility import UIVisibilityRegistry
-
         hidden_base = get_base_type_for_lazy(hidden_type) or hidden_type
         for path, typ in self.parameter_structure.owner_paths.items():
             if "." in path:
@@ -1417,7 +1415,7 @@ class ObjectState:
             if not isinstance(typ, type):
                 continue
             typ_base = get_base_type_for_lazy(typ) or typ
-            if UIVisibilityRegistry.is_hidden(typ_base):
+            if is_ui_hidden_config_type(typ_base):
                 continue
             if hidden_base not in typ_base.__mro__:
                 continue
@@ -2056,12 +2054,11 @@ class ObjectState:
         parameters = self._saved_parameters if use_saved else self.parameters
         structure = self.parameter_structure
         if use_saved:
-            extracted = self._extract_parameter_snapshot(
+            _, structure = self._extract_parameter_snapshot(
                 self._extraction_target,
                 exclude_params=structure.exclusions,
                 initial_values=parameters,
             )
-            structure = extracted.structure
         snapshot, provenance = self._resolve_parameter_snapshot(
             parameters,
             parameters,
@@ -2534,21 +2531,22 @@ class ObjectState:
         *,
         exclude_params: list[str] | None = None,
         initial_values: dict[str, object] | None = None,
-    ) -> ParameterExtraction:
+    ) -> tuple[dict[str, object], ParameterStructure]:
         """Prepare values and their actual member declarations in one traversal."""
-        extracted = ParameterExtraction({}, ParameterStructure.for_target(obj, exclude_params))
+        parameters: dict[str, object] = {}
+        structure = ParameterStructure.for_target(obj, exclude_params)
         cls._extract_all_parameters_flat(
-            obj, extracted.parameters, extracted.structure,
+            obj, parameters, structure,
             exclude_params=exclude_params, initial_values=initial_values,
         )
         if initial_values:
-            extracted.parameters.update(
+            parameters.update(
                 (name, value) for name, value in initial_values.items()
-                if name in extracted.parameters
-                or ("." not in name and name not in extracted.structure.exclusions)
+                if name in parameters
+                or ("." not in name and name not in structure.exclusions)
             )
-        extracted.structure.index_parameters(extracted.parameters)
-        return extracted
+        structure.index_parameters(parameters)
+        return parameters, structure
 
     def _replace_parameter_structure(
         self,
@@ -2559,12 +2557,12 @@ class ObjectState:
     ) -> None:
         """Extract flat parameter values and their declarations, then index once."""
 
-        extracted = self._extract_parameter_snapshot(
+        parameters, structure = self._extract_parameter_snapshot(
             obj, exclude_params=exclude_params, initial_values=initial_values,
         )
         self.parameters.clear()
-        self.parameters.update(extracted.parameters)
-        self.parameter_structure = extracted.structure
+        self.parameters.update(parameters)
+        self.parameter_structure = structure
 
     def to_object(self, *, update_delegate: bool = False, sync_delegate: bool = True) -> Any:
         """Reconstruct object from flat parameters with updated nested configs.

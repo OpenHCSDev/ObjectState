@@ -213,10 +213,7 @@ from objectstate.object_state_metadata import (
 )
 
 from objectstate.ui_visibility import (
-    UIParameterVisibilityPolicy,
     UIParameterVisibilityRequest,
-    UISpecialFieldRegistry,
-    UIVisibilityRegistry,
     is_ui_hidden_config_type,
     mark_ui_special_fields,
     mark_ui_hidden_config,
@@ -238,10 +235,7 @@ __all__ += [
     'ObjectStateMetadataContract',
     'ObjectStateMetadataContractRegistry',
     'ObjectStateMetadataStore',
-    'UIParameterVisibilityPolicy',
     'UIParameterVisibilityRequest',
-    'UISpecialFieldRegistry',
-    'UIVisibilityRegistry',
     'is_ui_hidden_config_type',
     'mark_ui_special_fields',
     'mark_ui_hidden_config',

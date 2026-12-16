@@ -22,7 +22,7 @@ from typing import (
 )
 import copy
 
-from objectstate.field_access import is_dataclass_instance
+from objectstate.field_access import DottedFieldPath, is_dataclass_instance
 from objectstate.object_state_metadata import ObjectStateMetadataStore
 from objectstate.construction_binding import StateConstructionBinding
 from objectstate.scope_key import ScopeKey
@@ -84,14 +84,6 @@ class TimeTravelTransaction:
     source_snapshot_id: Optional[str]
     snapshot_scopes: Set[str]
     current_scopes: Set[str]
-
-
-@dataclass(frozen=True)
-class TimeTravelScopeReconciliation:
-    """Scope membership changes required before restoring snapshot values."""
-
-    moved_to_limbo: Set[str]
-    restored_scopes: Set[str]
 
 
 @dataclass(frozen=True)
@@ -1476,7 +1468,7 @@ class ObjectStateRegistry:
         cls,
         transaction: TimeTravelTransaction,
         prepared: Dict[str, PreparedStateRestore],
-    ) -> TimeTravelScopeReconciliation:
+    ) -> tuple[Set[str], Set[str]]:
         moved_to_limbo: Set[str] = set()
         restored_scopes: Set[str] = set()
 
@@ -1493,10 +1485,7 @@ class ObjectStateRegistry:
             cls._states[scope_key] = state
             restored_scopes.add(scope_key)
 
-        return TimeTravelScopeReconciliation(
-            moved_to_limbo=moved_to_limbo,
-            restored_scopes=restored_scopes,
-        )
+        return moved_to_limbo, restored_scopes
 
     @classmethod
     def _prepare_time_travel_states(cls, snapshot: Snapshot) -> Dict[str, PreparedStateRestore]:
@@ -1563,7 +1552,7 @@ class ObjectStateRegistry:
         Live and saved values each select their own nominal member fields.
         Removed declarations cannot survive as detached historical parameters.
         """
-        saved = schema._extract_parameter_snapshot(
+        saved_parameters, saved_structure = schema._extract_parameter_snapshot(
             schema.saved_object,
             exclude_params=schema.parameter_structure.exclusions,
             initial_values={
@@ -1572,7 +1561,7 @@ class ObjectStateRegistry:
             },
         )
         saved_resolved, _ = schema._resolve_parameter_snapshot(
-            saved.parameters, saved.parameters, saved.structure,
+            saved_parameters, saved_parameters, saved_structure,
             schema.saved_object, schema.scope_id,
             schema._resolution_sources(sync_delegates=False)[True].ancestors,
             use_saved=True,
@@ -1588,7 +1577,7 @@ class ObjectStateRegistry:
             snapshot,
             parameters=reconcile(schema.parameters, snapshot.parameters),
             saved_parameters=reconcile(
-                saved.parameters,
+                saved_parameters,
                 snapshot.saved_parameters,
             ),
             saved_resolved=reconcile(
@@ -1609,7 +1598,7 @@ class ObjectStateRegistry:
     def _restore_time_travel_states(
         cls,
         transaction: TimeTravelTransaction,
-        reconciliation: TimeTravelScopeReconciliation,
+        restored_scopes: Set[str],
         prepared: Dict[str, PreparedStateRestore],
     ) -> TimeTravelChangeSet:
         scope_changes: Dict[str, TimeTravelScopeChange] = {}
@@ -1626,7 +1615,7 @@ class ObjectStateRegistry:
                     scope_key=scope_key,
                     state=state,
                     state_snap=state_snap,
-                    was_restored_from_limbo=scope_key in reconciliation.restored_scopes,
+                    was_restored_from_limbo=scope_key in restored_scopes,
                     construction_changed=restoration.construction_changed,
                     diff=restoration.diff,
                 )
@@ -1692,6 +1681,23 @@ class ObjectStateRegistry:
             construction_changed=construction_changed,
         )
 
+    @staticmethod
+    def _diff_mapping(
+        current: Dict,
+        target: Dict,
+        *,
+        skip_dataclasses: bool = False,
+    ) -> Dict[str, Tuple[Any, Any]]:
+        changed: Dict[str, Tuple[Any, Any]] = {}
+        for key in current.keys() | target.keys():
+            before = current.get(key)
+            after = target.get(key)
+            if skip_dataclasses and (is_dataclass_instance(before) or is_dataclass_instance(after)):
+                continue
+            if before != after:
+                changed[key] = (before, after)
+        return changed
+
     @classmethod
     def _time_travel_state_diff(
         cls,
@@ -1701,18 +1707,9 @@ class ObjectStateRegistry:
         current_params = state.parameters.copy() if state.parameters else {}
         current_live = state._live_resolved.copy() if state._live_resolved else {}
 
-        live_changed_paths = cls._time_travel_changed_paths(
-            current_live=current_live,
-            target_live=state_snap.live_resolved,
-        )
-        changed_param_values = cls._time_travel_changed_param_values(
-            current_params=current_params,
-            target_params=state_snap.parameters,
-        )
-        notification_changed_values = cls._time_travel_changed_live_values(
-            current_live=current_live,
-            target_live=state_snap.live_resolved,
-            changed_paths=live_changed_paths,
+        notification_changed_values = cls._diff_mapping(current_live, state_snap.live_resolved)
+        changed_param_values = cls._diff_mapping(
+            current_params, state_snap.parameters, skip_dataclasses=True
         )
         notification_changed_values.update(changed_param_values)
         changed_paths = state.notification_fields_for_value_changes(
@@ -1723,59 +1720,13 @@ class ObjectStateRegistry:
             changed_paths=changed_paths,
             changed_param_values=changed_param_values,
             notification_changed_values=notification_changed_values,
-            meta_changed_values=cls._time_travel_changed_meta_values(
-                current_meta=state.metadata,
-                target_meta=state_snap.meta,
-            ),
+            meta_changed_values=cls._diff_mapping(state.metadata, state_snap.meta),
             saved_parameters_changed=state._saved_parameters
             != state_snap.saved_parameters,
             saved_resolved_changed=state._saved_resolved
             != state_snap.saved_resolved,
             provenance_changed=state._live_provenance != state_snap.provenance,
         )
-
-    @staticmethod
-    def _time_travel_changed_paths(
-        *,
-        current_live: Dict,
-        target_live: Dict,
-    ) -> Set[str]:
-        return {
-            key
-            for key in set(target_live.keys()) | set(current_live.keys())
-            if target_live.get(key) != current_live.get(key)
-        }
-
-    @staticmethod
-    def _time_travel_changed_param_values(
-        *,
-        current_params: Dict,
-        target_params: Dict,
-    ) -> Dict[str, Tuple[Any, Any]]:
-        changed: Dict[str, Tuple[Any, Any]] = {}
-        for param_key in set(target_params.keys()) | set(current_params.keys()):
-            before = current_params.get(param_key)
-            after = target_params.get(param_key)
-            if is_dataclass_instance(before) or is_dataclass_instance(after):
-                continue
-            if before != after:
-                changed[param_key] = (before, after)
-        return changed
-
-    @staticmethod
-    def _time_travel_changed_live_values(
-        *,
-        current_live: Dict,
-        target_live: Dict,
-        changed_paths: Set[str],
-    ) -> Dict[str, Tuple[Any, Any]]:
-        return {
-            path: (
-                current_live.get(path),
-                target_live.get(path),
-            )
-            for path in changed_paths
-        }
 
     @classmethod
     def _time_travel_navigation_changed_values(
@@ -1788,7 +1739,6 @@ class ObjectStateRegistry:
 
         if not concrete_changed_values:
             return {}
-        from objectstate.field_access import DottedFieldPath
 
         concrete_paths = tuple(
             DottedFieldPath(path)
@@ -1844,20 +1794,6 @@ class ObjectStateRegistry:
                 before,
                 after,
             )
-
-    @staticmethod
-    def _time_travel_changed_meta_values(
-        *,
-        current_meta: Dict,
-        target_meta: Dict,
-    ) -> Dict[str, Tuple[Any, Any]]:
-        changed: Dict[str, Tuple[Any, Any]] = {}
-        for meta_key in set(current_meta.keys()) | set(target_meta.keys()):
-            before = current_meta.get(meta_key)
-            after = target_meta.get(meta_key)
-            if before != after:
-                changed[meta_key] = (before, after)
-        return changed
 
     @staticmethod
     def _apply_time_travel_meta_state(
@@ -2013,7 +1949,7 @@ class ObjectStateRegistry:
                 "objectstate.reconcile_scopes",
                 snapshot=snapshot_id[:8],
             ):
-                reconciliation = cls._reconcile_time_travel_scopes(transaction, prepared)
+                moved_to_limbo, restored_scopes = cls._reconcile_time_travel_scopes(transaction, prepared)
             with TimeTravelProfiler.phase(
                 "objectstate.restore_states",
                 snapshot=snapshot_id[:8],
@@ -2021,7 +1957,7 @@ class ObjectStateRegistry:
             ):
                 change_set = cls._restore_time_travel_states(
                     transaction,
-                    reconciliation,
+                    restored_scopes,
                     prepared,
                 )
         except Exception:
@@ -2041,9 +1977,9 @@ class ObjectStateRegistry:
         cls._in_time_travel = True
         try:
             # Lifecycle subscribers only see a complete, rebound scope graph.
-            for scope in reconciliation.moved_to_limbo:
+            for scope in moved_to_limbo:
                 cls._fire_unregister_callbacks(scope, cls._time_travel_limbo[scope])
-            for scope in reconciliation.restored_scopes:
+            for scope in restored_scopes:
                 cls._fire_register_callbacks(scope, cls._states[scope])
             with TimeTravelProfiler.phase(
                 "objectstate.notify_resolved_all",
