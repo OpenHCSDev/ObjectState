@@ -151,6 +151,15 @@ def _inherited_default_metadata(field_definition) -> dict:
     return metadata
 
 
+def inherited_none_defaults(cls: Type) -> Type:
+    """Prepare inherited dataclass defaults before exporting its declaration."""
+    inherited_fields = get_inherited_field_names(cls)
+    return (
+        rebuild_with_none_defaults(cls, inherited_fields)
+        if inherited_fields else cls
+    )
+
+
 def rebuild_with_none_defaults(
     cls: Type,
     field_names_to_none: Optional[set] = None,
@@ -1351,9 +1360,7 @@ def create_global_default_decorator(target_config_class: Type):
             if inherit_as_none:
                 # Rebuild class with None defaults for inherited fields
                 # This replaces the old pre-process setattr + post-process Field patching
-                inherited_fields = get_inherited_field_names(actual_cls)
-                if inherited_fields:
-                    actual_cls = rebuild_with_none_defaults(actual_cls, inherited_fields)
+                actual_cls = inherited_none_defaults(actual_cls)
 
             field_name = _camel_to_snake(actual_cls.__name__)
 
