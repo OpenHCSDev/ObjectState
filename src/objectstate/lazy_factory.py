@@ -71,7 +71,7 @@ def _recreated_dataclass_namespace(
         namespace["__qualname__"] = declared_type.__qualname__
     if not any(issubclass(base, declared_type) for base in bases):
         declared_fields = (
-            frozenset(declared_type.__dataclass_fields__)
+            frozenset(f.name for f in fields(declared_type))
             if is_dataclass(declared_type)
             else frozenset()
         )

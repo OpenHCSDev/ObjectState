@@ -210,14 +210,14 @@ def test_resolved_snapshot_rejects_partial_parameter_state_without_recovery():
 def test_replacement_rebuilds_direct_parameter_topology_once(monkeypatch):
     state = ObjectState(PlainConfig(), scope_id="config")
     index_calls = 0
-    original_index = state._index_parameter_paths
+    original_replace = state._replace_parameter_structure
 
-    def counted_index() -> None:
+    def counted_replace(*args, **kwargs) -> None:
         nonlocal index_calls
         index_calls += 1
-        original_index()
+        original_replace(*args, **kwargs)
 
-    monkeypatch.setattr(state, "_index_parameter_paths", counted_index)
+    monkeypatch.setattr(state, "_replace_parameter_structure", counted_replace)
 
     state.update_object_instance(ConfigWithNestedTopology())
 
@@ -260,7 +260,8 @@ def test_dataclass_leaf_value_is_not_treated_as_flat_container():
     state.update_parameter("leaf", value)
 
     assert state.get_resolved_value("leaf") == value
-    assert state.dirty_fields == {"leaf"}
+    assert state.get_resolved_value("leaf.name") == "explicit"
+    assert state.dirty_fields == {"leaf", "leaf.name"}
 
     state.mark_saved()
 
