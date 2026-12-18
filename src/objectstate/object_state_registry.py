@@ -188,7 +188,6 @@ class AtomicBlock:
     entry_signature: RegistryMutationSignature
     depth: int = 1
     snapshot_requested: bool = False
-    token: Token[AtomicBlock | None] | None = None
 
     def request_snapshot(self, scope_id: str | None) -> None:
         """Mark this block as needing a coalesced snapshot, latching the first scope."""
@@ -200,10 +199,21 @@ class AtomicBlock:
         """Leave one nesting level; return whether this closed the active block."""
         self.depth -= 1
         still_current = _atomic_block.get() is self
-        if self.depth == 0 and self.token is not None:
-            _atomic_block.reset(self.token)
-            self.token = None
         return self.depth == 0 and still_current
+
+
+@dataclass(frozen=True)
+class AtomicBlockEntry:
+    """One context's entry into a possibly shared coalescing block."""
+
+    block: AtomicBlock
+    token: Token[AtomicBlock | None] | None
+
+    def leave(self) -> bool:
+        closed = self.block.leave()
+        if self.token is not None:
+            _atomic_block.reset(self.token)
+        return closed
 
 
 # Which block, and how many deferrals, the running context is inside. These
@@ -993,12 +1003,12 @@ class ObjectStateRegistry:
                 the first scoped snapshot request inside the atomic block becomes
                 the owner.
         """
-        block = cls._enter_atomic_block(label, scope_id)
+        entry = cls._enter_atomic_block(label, scope_id)
         try:
             yield
         finally:
-            if block.leave() and cls._atomic_should_record(block):
-                cls.record_snapshot(block.label, block.triggering_scope)
+            if entry.leave() and cls._atomic_should_record(entry.block):
+                cls.record_snapshot(entry.block.label, entry.block.triggering_scope)
 
     @classmethod
     @contextmanager
@@ -1024,16 +1034,16 @@ class ObjectStateRegistry:
             set(cls._snapshot_dirty_scopes) if outermost else None
         )
 
-        block = cls._enter_atomic_block(label, scope_id)
+        entry = cls._enter_atomic_block(label, scope_id)
         succeeded = False
         try:
             yield
             succeeded = True
         finally:
-            if block.leave():
+            if entry.leave():
                 if succeeded:
-                    if cls._atomic_should_record(block):
-                        cls.record_snapshot(block.label, block.triggering_scope)
+                    if cls._atomic_should_record(entry.block):
+                        cls.record_snapshot(entry.block.label, entry.block.triggering_scope)
                 elif snapshots_before is not None and timelines_before is not None:
                     for snapshot_id in set(cls._snapshots) - snapshots_before:
                         del cls._snapshots[snapshot_id]
@@ -1055,19 +1065,18 @@ class ObjectStateRegistry:
     @classmethod
     def _enter_atomic_block(
         cls, label: str, scope_id: str | None
-    ) -> AtomicBlock:
-        """Join the running context's block, opening one when it is outside any."""
+    ) -> AtomicBlockEntry:
+        """Join the current block, retaining a new binding on its own entry."""
         block = cls.current_atomic_block()
         if block is not None:
             block.depth += 1
-            return block
+            return AtomicBlockEntry(block, None)
         block = AtomicBlock(
             label=label,
             triggering_scope=scope_id,
             entry_signature=cls._registry_mutation_signature(),
         )
-        block.token = _atomic_block.set(block)
-        return block
+        return AtomicBlockEntry(block, _atomic_block.set(block))
 
     @classmethod
     def _registry_mutation_signature(
