@@ -197,7 +197,7 @@ __all__ = [
     'ObjectStateEditSession',
 ]
 
-__version__ = "5.0.5"
+__version__ = "5.0.6"
 __author__ = 'OpenHCS Team'
 __description__ = 'Generic configuration framework for lazy dataclass resolution'
 
