@@ -140,6 +140,18 @@ class FieldProxy:
         raise AttributeError("FieldProxy is read-only. Use state.update_parameter(path, value) to set values.")
 
 
+def _validate_pending_root_dataclass(
+    target: object,
+    analyzer: Callable[[object], Mapping[str, object]],
+    pending_parameters: Mapping[str, object],
+) -> None:
+    if is_dataclass_instance(target):
+        replace_raw(
+            target,
+            **{name: pending_parameters[name] for name in analyzer(target) if name in pending_parameters},
+        )
+
+
 class ObjectState:
     """
     UI-independent state for editing and resolving one backing object.
@@ -1055,24 +1067,7 @@ class ObjectState:
         return tuple(paths)
 
     def update_parameter(self, param_name: str, value: Any) -> set[str]:
-        """Update parameter value in state.
-
-        Enforces invariants:
-        1. State mutation → scope+type+field aware cache invalidation
-        2. State mutation → global token increment (for live context cache)
-
-        PERFORMANCE: Three-tier filtering for minimal invalidation:
-        - SCOPE: Only descendants of this scope (they inherit from us)
-        - TYPE: Only states with this type in their tree
-        - FIELD: Only the specific field that changed
-
-        Args:
-            param_name: Name of parameter to update
-            value: New value
-
-        Returns:
-            Resolved field paths whose visible values changed.
-        """
+        """Update parameter value in state and return resolved paths whose visible values changed."""
         # Auto-detect delegate changes before parameter access
         self._check_and_sync_delegate()
 
@@ -1122,14 +1117,7 @@ class ObjectState:
             param_name,
             pending_parameters,
         )
-        extraction_target = self._extraction_target
-        if is_dataclass_instance(extraction_target):
-            root_direct_values = {
-                name: pending_parameters[name]
-                for name in self._analyze_parameters(extraction_target)
-                if name in pending_parameters
-            }
-            replace_raw(extraction_target, **root_direct_values)
+        _validate_pending_root_dataclass(self._extraction_target, self._analyze_parameters, pending_parameters)
 
         # EARLY EXIT: No change, no invalidation, no flash
         changed_child_params = {
