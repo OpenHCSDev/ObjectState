@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   test-and-deploy:
-    uses: OpenHCSDev/release-ops/.github/workflows/pytest-coverage-pages.yml@e651ee5ac1f5bec8edbf024370113663ce2844e9
+    uses: OpenHCSDev/release-ops/.github/workflows/pytest-coverage-pages.yml@a6a335c1c71053844a4ade37d395b3c42066309f
     with:
-      release_ops_ref: "e651ee5ac1f5bec8edbf024370113663ce2844e9"
+      release_ops_ref: "a6a335c1c71053844a4ade37d395b3c42066309f"
       package_import_name: "objectstate"
