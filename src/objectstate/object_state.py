@@ -1122,6 +1122,14 @@ class ObjectState:
             param_name,
             pending_parameters,
         )
+        extraction_target = self._extraction_target
+        if is_dataclass_instance(extraction_target):
+            root_direct_values = {
+                name: pending_parameters[name]
+                for name in self._analyze_parameters(extraction_target)
+                if name in pending_parameters
+            }
+            replace_raw(extraction_target, **root_direct_values)
 
         # EARLY EXIT: No change, no invalidation, no flash
         changed_child_params = {
