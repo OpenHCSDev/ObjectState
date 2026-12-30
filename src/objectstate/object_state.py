@@ -957,7 +957,6 @@ class ObjectState:
         return UnifiedParameterAnalyzer.analyze(obj, exclude_params=exclude_params)
 
     @staticmethod
-    @staticmethod
     def _get_nested_dataclass_type(param_type: Any) -> type | None:
         """Get the nested dataclass type if param_type is a nested dataclass.
 
