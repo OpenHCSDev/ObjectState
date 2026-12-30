@@ -10,17 +10,9 @@ from functools import singledispatch
 _NO_CUSTOM_EQ = object()
 
 
-def _declares_mro_eq(cls: type) -> object:
-    for base in cls.__mro__[:-1]:
-        if "__eq__" in base.__dict__:
-            eq_attr: object = base.__dict__["__eq__"]
-            return eq_attr
-    return _NO_CUSTOM_EQ
-
-
 def _uses_structural_dataclass_equality(cls: type) -> bool:
-    raw_eq = _declares_mro_eq(cls)
-    if raw_eq is _NO_CUSTOM_EQ:
+    raw_eq: object = cls.__eq__
+    if raw_eq is object.__eq__:
         return True
     return inspect.isfunction(raw_eq) and raw_eq.__code__.co_filename == "<string>"
 
@@ -29,12 +21,43 @@ def _dataclass_fields_equal(left: object, right: object) -> bool:
     cls = type(left)
     if not is_dataclass(cls):
         return False
-    include_all = _declares_mro_eq(cls) is _NO_CUSTOM_EQ
+    include_all = cls.__eq__ is object.__eq__
     return all(
         semantic_values_equal(getattr(left, f.name), getattr(right, f.name))
         for f in fields(cls)
         if include_all or f.compare
     )
+
+
+@singledispatch
+def _container_tag(val: object) -> int:
+    del val
+    return 0
+
+
+@_container_tag.register(Mapping)
+def _(_val: Mapping[object, object]) -> int:
+    return 1
+
+
+@_container_tag.register(tuple)
+def _(_val: tuple[object, ...]) -> int:
+    return 2
+
+
+@_container_tag.register(list)
+def _(_val: list[object]) -> int:
+    return 3
+
+
+@_container_tag.register(Set)
+def _(_val: Set[object]) -> int:
+    return 4
+
+
+@_container_tag.register(type)
+def _(_val: type) -> int:
+    return 5
 
 
 @singledispatch
@@ -80,60 +103,66 @@ def _(val: list[object]) -> tuple[object, ...]:
 
 
 @singledispatch
-def _same_type_container_equal(left: object, right: object) -> object:
+def _same_tag_container_equal(left: object, right: object) -> bool:
     del left, right
-    return _NO_CUSTOM_EQ
+    return False
 
 
-@_same_type_container_equal.register(Mapping)
-def _(left: Mapping[object, object], right: object) -> object:
+@_same_tag_container_equal.register(Mapping)
+def _(left: Mapping[object, object], right: object) -> bool:
     other = dict(_keyed_pairs(right))
     return left.keys() == other.keys() and all(
         semantic_values_equal(left[k], other[k]) for k in left
     )
 
 
-@_same_type_container_equal.register(tuple)
-def _(left: tuple[object, ...], right: object) -> object:
+@_same_tag_container_equal.register(tuple)
+def _(left: tuple[object, ...], right: object) -> bool:
     other = _sequence_or_set_elements(right)
     return len(left) == len(other) and all(
         semantic_values_equal(a, b) for a, b in zip(left, other, strict=True)
     )
 
 
-@_same_type_container_equal.register(list)
-def _(left: list[object], right: object) -> object:
+@_same_tag_container_equal.register(list)
+def _(left: list[object], right: object) -> bool:
     other = _sequence_or_set_elements(right)
     return len(left) == len(other) and all(
         semantic_values_equal(a, b) for a, b in zip(left, other, strict=True)
     )
 
 
-@_same_type_container_equal.register(Set)
-def _(left: Set[object], right: object) -> object:
+@_same_tag_container_equal.register(Set)
+def _(left: Set[object], right: object) -> bool:
     other = _sequence_or_set_elements(right)
     if len(left) != len(other):
         return False
     return all(any(semantic_values_equal(item, cand) for cand in other) for item in left)
 
 
+@_same_tag_container_equal.register(type)
+def _(left: type, right: object) -> bool:
+    return left is right
+
+
 def _is_comparable_dataclass_pair(left: object, right: object) -> bool:
-    cls = type(left)
-    if cls is not type(right) or cls is type:
+    cls_l = type(left)
+    cls_r = type(right)
+    if not (issubclass(cls_l, cls_r) and issubclass(cls_r, cls_l)):
         return False
-    return is_dataclass(cls) and _uses_structural_dataclass_equality(cls)
+    return is_dataclass(cls_l) and _uses_structural_dataclass_equality(cls_l)
 
 
 def semantic_values_equal(left: object, right: object) -> bool:
     """Compare parameter/live values structurally across dataclasses and containers."""
     if left is right:
         return True
+    left_tag = _container_tag(left)
+    right_tag = _container_tag(right)
+    if left_tag or right_tag:
+        return left_tag == right_tag and _same_tag_container_equal(left, right)
     if _is_comparable_dataclass_pair(left, right):
         return _dataclass_fields_equal(left, right)
-    if type(left) is type(right):
-        container_eq = _same_type_container_equal(left, right)
-        if container_eq is not _NO_CUSTOM_EQ:
-            return bool(container_eq)
     try:
         return bool(left == right)
     except Exception:
