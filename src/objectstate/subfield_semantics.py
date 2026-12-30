@@ -8,6 +8,7 @@ from enum import Enum
 from typing import Generic, TypeVar
 
 from objectstate.field_access import DataclassFieldAccess, DottedFieldPath, is_dataclass_instance
+from objectstate.value_semantics import semantic_values_equal
 
 
 SubfieldValueT = TypeVar("SubfieldValueT")
@@ -268,8 +269,7 @@ def changed_structural_leaf_paths(
         relative_path
         for relative_path in _ordered_paths(old_leaves, new_leaves)
         if relative_path.segments
-        and old_leaves.get(relative_path, MISSING)
-        != new_leaves.get(relative_path, MISSING)
+        and not semantic_values_equal(old_leaves.get(relative_path, MISSING), new_leaves.get(relative_path, MISSING))
     )
     return tuple(
         f"{owner_field_path.value}{relative_path.display_suffix()}"
@@ -290,8 +290,8 @@ def _build_leaf(
     resolved_present = resolved_value is not MISSING
     saved_resolved_present = saved_resolved_value is not MISSING
     signature_default_present = signature_default_value is not MISSING
-    dirty = resolved_value != saved_resolved_value
-    signature_diff = raw_value != signature_default_value
+    dirty = not semantic_values_equal(resolved_value, saved_resolved_value)
+    signature_diff = not semantic_values_equal(raw_value, signature_default_value)
     inherited_value = not raw_present and resolved_present
     display_path = f"{owner_field_path.value}{relative_path.display_suffix()}"
     markers: list[str] = []

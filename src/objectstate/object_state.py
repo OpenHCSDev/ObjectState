@@ -328,7 +328,7 @@ class ObjectState:
         for k in sorted(self._live_resolved.keys()):
             live_val = self._live_resolved.get(k)
             saved_val = self._saved_resolved.get(k)
-            if live_val != saved_val:
+            if not semantic_values_equal(live_val, saved_val):
                 logger.debug(f"🔵 INIT_DIFF: {k!r} live={live_val!r} saved={saved_val!r}")
 
         # Materialize initial diff sets (no notification during init)
@@ -806,7 +806,7 @@ class ObjectState:
             changed_values = {
                 path: (previous.get(path), value)
                 for path, value in self._live_resolved.items()
-                if previous.get(path) != value
+                if not semantic_values_equal(previous.get(path), value)
             }
             if changed_values:
                 self._set_last_changed_values(changed_values)
@@ -957,6 +957,7 @@ class ObjectState:
         return UnifiedParameterAnalyzer.analyze(obj, exclude_params=exclude_params)
 
     @staticmethod
+    @staticmethod
     def _get_nested_dataclass_type(param_type: Any) -> type | None:
         """Get the nested dataclass type if param_type is a nested dataclass.
 
@@ -1016,7 +1017,7 @@ class ObjectState:
                 for name in self._analyze_parameters(parent)
             }
             rebuilt_value = replace_raw(parent, **direct_values)
-            if parameters.get(prefix) != rebuilt_value:
+            if not semantic_values_equal(parameters.get(prefix), rebuilt_value):
                 updates[prefix] = rebuilt_value
                 parameters[prefix] = rebuilt_value
         return updates
@@ -1123,21 +1124,21 @@ class ObjectState:
         changed_child_params = {
             child_path
             for child_path, child_value in child_updates.items()
-            if self.parameters.get(child_path, MISSING) != child_value
+            if not semantic_values_equal(self.parameters.get(child_path, MISSING), child_value)
         } | retired_params
         changed_ancestor_params = {
             ancestor_path
             for ancestor_path, ancestor_value in ancestor_updates.items()
-            if self.parameters.get(ancestor_path) != ancestor_value
+            if not semantic_values_equal(self.parameters.get(ancestor_path), ancestor_value)
         }
         changed_storage_params = set(changed_child_params) | changed_ancestor_params | shape_changes
-        if current_value != value:
+        if not semantic_values_equal(current_value, value):
             changed_storage_params.add(param_name)
         if not changed_storage_params:
             return set()
 
         changed_semantic_params = set(changed_child_params)
-        if shape_changes or (current_value != value and not changed_child_params):
+        if shape_changes or (not semantic_values_equal(current_value, value) and not changed_child_params):
             changed_semantic_params.add(param_name)
 
         next_structure = self.parameter_structure if replacement_structure is None else replacement_structure
@@ -1192,7 +1193,7 @@ class ObjectState:
                     self._live_resolved.get(path, MISSING),
                 )
                 for path in previous_resolved.keys() | self._live_resolved.keys()
-                if previous_resolved.get(path, MISSING) != self._live_resolved.get(path, MISSING)
+                if not semantic_values_equal(previous_resolved.get(path, MISSING), self._live_resolved.get(path, MISSING))
             }
             changed_paths = (
                 self.notification_fields_for_value_changes(changed_resolved_values)
@@ -1483,7 +1484,7 @@ class ObjectState:
                 continue
             old_value = self.parameters.get(param_path)
             new_value = pending_parameters.get(param_path)
-            if old_value != new_value:
+            if not semantic_values_equal(old_value, new_value):
                 changed_values[param_path] = (old_value, new_value)
         return changed_values
 
@@ -1625,14 +1626,12 @@ class ObjectState:
         changed_paths = {
             path
             for path in set(old_live_resolved) | set(self._live_resolved)
-            if old_live_resolved.get(path, missing)
-            != self._live_resolved.get(path, missing)
+            if not semantic_values_equal(old_live_resolved.get(path, missing), self._live_resolved.get(path, missing))
         }
         saved_changed_paths = {
             path
             for path in set(old_saved_resolved) | set(self._saved_resolved)
-            if old_saved_resolved.get(path, missing)
-            != self._saved_resolved.get(path, missing)
+            if not semantic_values_equal(old_saved_resolved.get(path, missing), self._saved_resolved.get(path, missing))
         }
         changed_values = {
             path: (
@@ -1708,7 +1707,7 @@ class ObjectState:
         for name in explicit_fields:
             old_val = self._live_resolved.get(name)
             explicit_val = self.parameters[name]
-            if old_val != explicit_val:
+            if not semantic_values_equal(old_val, explicit_val):
                 changed_paths.add(name)
                 changed_values[name] = (old_val, explicit_val)
                 logger.debug(
@@ -1749,7 +1748,7 @@ class ObjectState:
                         logger.debug(f"⚠️ _recompute: {dotted_path} has non-lazy container_type={container_type.__name__}, using raw value=None")
                         old_val = self._live_resolved.get(dotted_path)
                         raw_val = self.parameters.get(dotted_path)
-                        if old_val != raw_val:
+                        if not semantic_values_equal(old_val, raw_val):
                             changed_paths.add(dotted_path)
                             changed_values[dotted_path] = (old_val, raw_val)
                         self._live_resolved[dotted_path] = raw_val
@@ -1763,7 +1762,7 @@ class ObjectState:
                     source_type = resolved_field.source_type
 
                     old_val = self._live_resolved.get(dotted_path)
-                    if old_val != value:
+                    if not semantic_values_equal(old_val, value):
                         changed_paths.add(dotted_path)
                         changed_values[dotted_path] = (old_val, value)
                         logger.debug(
@@ -1874,7 +1873,7 @@ class ObjectState:
     @property
     def is_raw_dirty(self) -> bool:
         """Check if raw parameters differ from saved parameters (not resolved values)."""
-        return self.parameters != self._saved_parameters
+        return not semantic_values_equal(self.parameters, self._saved_parameters)
 
     def _update_raw_dirty(self) -> bool:
         """Recompute raw dirty state, return True if it changed."""
@@ -1912,7 +1911,7 @@ class ObjectState:
             live_val = _normalize_callable_value(self._live_resolved.get(k))
             saved_val = _normalize_callable_value(self._saved_resolved.get(k))
 
-            if live_val != saved_val:
+            if not semantic_values_equal(live_val, saved_val):
                 dirty.add(k)
                 logger.debug(f"🔴 DIRTY_FIELD: scope={self.scope_id!r} field={k!r} live={live_val!r} saved={saved_val!r}")
         # Container leaves can agree while nominal members mean different things.
@@ -1936,7 +1935,7 @@ class ObjectState:
         for k, v in self.parameters.items():
             if k in self.parameter_structure.declarations:
                 sig_default = self.parameter_structure.declarations[k].default_value
-                is_diff = v != sig_default
+                is_diff = not semantic_values_equal(v, sig_default)
                 if is_diff:
                     result.add(k)
         return result
@@ -2218,7 +2217,7 @@ class ObjectState:
 
             old_value = old_instance_values.get(param_name)
             new_value = self.parameters.get(param_name)
-            if old_value != new_value:
+            if not semantic_values_equal(old_value, new_value):
                 changed_params.append(param_name)
 
         # CRITICAL: Rebuild extraction target BEFORE invalidating descendants
@@ -2343,7 +2342,7 @@ class ObjectState:
             except AttributeError as e:
                 logger.error(f"🐛 restore_saved: ERROR accessing _saved_parameters.get({param_name!r})! _saved_parameters type={type(self._saved_parameters).__name__}, is None={self._saved_parameters is None}, scope={self.scope_id!r}")
                 raise
-            if current_value != saved_value:
+            if not semantic_values_equal(current_value, saved_value):
                 container_type = self.parameter_structure.owner_paths.get(param_name, type(self.object_instance))
                 leaf_field_name = DottedFieldPath(param_name).field_name
                 changed_params_with_types.append((param_name, container_type, leaf_field_name))
