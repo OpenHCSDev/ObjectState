@@ -42,3 +42,9 @@ PyCodify Code Generation
 
 .. automodule:: objectstate.codegen
    :members: LazyResolutionFormatter, LazyDataclassFormatter
+
+Base Configuration
+------------------
+
+.. automodule:: objectstate.config
+   :members: set_base_config_type, get_base_config_type, has_base_config_type
