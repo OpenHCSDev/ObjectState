@@ -11,7 +11,7 @@
     "authority": [
       {
         "path": "src/objectstate/__init__.py",
-        "sha256": "61374e4b45bac17ed92f6341fda2b2fc088c0905177513c1f390c46756f2a70e",
+        "sha256": "7afe9c9209a67314e77af1ed5c33403a10b1d4cb9c5b9441efc6209baa1203f9",
         "role": "Public package exports and version declaration."
       },
       {
@@ -38,7 +38,7 @@
     "authority": [
       {
         "path": "src/objectstate/__init__.py",
-        "sha256": "61374e4b45bac17ed92f6341fda2b2fc088c0905177513c1f390c46756f2a70e",
+        "sha256": "7afe9c9209a67314e77af1ed5c33403a10b1d4cb9c5b9441efc6209baa1203f9",
         "role": "Top-level package exports and subsystem surface."
       }
     ],
