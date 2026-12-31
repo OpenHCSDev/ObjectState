@@ -16,7 +16,7 @@
       },
       {
         "path": "pyproject.toml",
-        "sha256": "75aed56748ad0c85704c47c01944a51744baf8e793826bb3c5c14f5efa3446ec",
+        "sha256": "73dec01f206181541462face8921793fd2e3d80ca51821e951fe48af0d288ae7",
         "role": "Declared package metadata, Python floor, and runtime dependencies."
       }
     ],
