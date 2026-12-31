@@ -1,0 +1,180 @@
+[
+  {
+    "path": "README.md",
+    "source_sha256": "645bfbb8279cb79526d3ddf5f9604724e371659a98913b3e2fd26c742d7ad1ca",
+    "audience": [
+      "application developers",
+      "library integrators"
+    ],
+    "user_need": "Install objectstate and understand lazy dataclass generation, registry baselines, and snapshot history at a glance.",
+    "diataxis": "explanation",
+    "authority": [
+      {
+        "path": "src/objectstate/__init__.py",
+        "sha256": "18d89b1242cd754a78b5351bed7e2459c508c849ecf4b58336bbadc13ca20d88",
+        "role": "Public package exports and version declaration."
+      },
+      {
+        "path": "pyproject.toml",
+        "sha256": "75aed56748ad0c85704c47c01944a51744baf8e793826bb3c5c14f5efa3446ec",
+        "role": "Declared package metadata, Python floor, and runtime dependencies."
+      }
+    ],
+    "findings": [],
+    "disposition": "keep",
+    "validation": [
+      "release-ops validate-docs --require-audit --require-quadrants"
+    ]
+  },
+  {
+    "path": "docs/source/index.rst",
+    "source_sha256": "104f8873e9d4981265fb15f40f7390314e71c311dd1d1016bdd1eef3e00d39c2",
+    "audience": [
+      "application developers",
+      "library integrators"
+    ],
+    "user_need": "Navigate ObjectState tutorials, how-to guides, API reference, and architecture explanations.",
+    "diataxis": "explanation",
+    "authority": [
+      {
+        "path": "src/objectstate/__init__.py",
+        "sha256": "18d89b1242cd754a78b5351bed7e2459c508c849ecf4b58336bbadc13ca20d88",
+        "role": "Top-level package exports and subsystem surface."
+      }
+    ],
+    "findings": [],
+    "disposition": "keep",
+    "validation": [
+      "release-ops build-docs"
+    ]
+  },
+  {
+    "path": "docs/source/tutorials/getting_started.rst",
+    "source_sha256": "875ffcfec6a43468826df45b0b87bfadd237d728540996c69a9cd087e81e700d",
+    "audience": [
+      "new objectstate users"
+    ],
+    "user_need": "Learn step by step how to create a lazy dataclass, resolve fields in config_context, track dirty edits, and generate Python code.",
+    "diataxis": "tutorial",
+    "authority": [
+      {
+        "path": "src/objectstate/lazy_factory.py",
+        "sha256": "4d7e8dad9d6538cc68647e9b4af9f501efc290ab011c93cc5ee423e98cb60fa5",
+        "symbols": [
+          "LazyDataclassFactory"
+        ],
+        "role": "LazyDataclassFactory.make_lazy_simple construction and lazy counterpart registration."
+      },
+      {
+        "path": "src/objectstate/codegen.py",
+        "sha256": "f1535aa7947391faeb4f06b23c21125c26703ac08d6d54e4b505e210a8505b54",
+        "symbols": [
+          "LazyResolutionFormatter"
+        ],
+        "role": "PyCodify formatter emitting authored lazy dataclass fields."
+      }
+    ],
+    "findings": [],
+    "disposition": "keep",
+    "validation": [
+      "release-ops validate-docs --require-audit --require-quadrants",
+      "release-ops build-docs"
+    ]
+  },
+  {
+    "path": "docs/source/how_to/manage_scopes_and_history.rst",
+    "source_sha256": "e0f39301400bad04c79652bce1de6d764a1c3f3f85b752a47b07eeecf23ae574",
+    "audience": [
+      "application developers",
+      "UI and compiler engineers"
+    ],
+    "user_need": "Compose C3 multi-parent scopes, resolve saved objects headlessly, batch atomic snapshots, and wrap states in typed edit sessions.",
+    "diataxis": "how-to",
+    "authority": [
+      {
+        "path": "src/objectstate/scope_state.py",
+        "sha256": "0b447a58f61df87c4f8dbe052ab285d0822c23a652d4f66eb79c6b8aa85095a1",
+        "symbols": [
+          "ScopeState",
+          "ScopeContextState"
+        ],
+        "role": "C3 multi-parent scope hierarchy and authored context view binding."
+      },
+      {
+        "path": "src/objectstate/edit_session.py",
+        "sha256": "39dcf2468200ea824aa6f6a98c9b7d7cca04d15ac98f392707a661bbfca01786",
+        "symbols": [
+          "ObjectStateEditSession"
+        ],
+        "role": "Generic nominal type-checked reconstruction boundary over ObjectState."
+      }
+    ],
+    "findings": [],
+    "disposition": "keep",
+    "validation": [
+      "release-ops validate-docs --require-audit --require-quadrants",
+      "release-ops build-docs"
+    ]
+  },
+  {
+    "path": "docs/source/reference/api.rst",
+    "source_sha256": "0c9407d32d52a237f70f352a6d6507bebd3367f2ef234531a4f240a48182849c",
+    "audience": [
+      "application developers",
+      "library integrators"
+    ],
+    "user_need": "Look up exact dataclass fields, function signatures, and module contracts exported by objectstate.",
+    "diataxis": "reference",
+    "authority": [
+      {
+        "path": "src/objectstate/dual_axis_resolver.py",
+        "sha256": "2ee98ac70b3faa1533c276f7a8e5e741a8bb4aace6c09fad49969143a79fd12a",
+        "symbols": [
+          "ResolvedField",
+          "resolve_with_provenance"
+        ],
+        "role": "ResolvedField record and single-pass dual-axis provenance resolver."
+      },
+      {
+        "path": "src/objectstate/context_manager.py",
+        "sha256": "3e1038f8809500940ab45ab24ebbde40ccbf5f3de51fe4685ea459912429d0bc",
+        "symbols": [
+          "ContextLayer",
+          "ContextLayerStack"
+        ],
+        "role": "Contextvar layer stack and nested configuration extraction."
+      }
+    ],
+    "findings": [],
+    "disposition": "keep",
+    "validation": [
+      "release-ops build-docs"
+    ]
+  },
+  {
+    "path": "docs/source/explanation/dual_axis_inheritance.rst",
+    "source_sha256": "d2db42ee1e16ccafab692be43ab7f98824f02d0cacd32454f0cb717957143333",
+    "audience": [
+      "architects",
+      "framework contributors"
+    ],
+    "user_need": "Understand why class MRO wraps the context-layer walk, how None and mask_with_none control inheritance, and how live and saved baselines stay isolated.",
+    "diataxis": "explanation",
+    "authority": [
+      {
+        "path": "src/objectstate/dual_axis_resolver.py",
+        "sha256": "7aee2e5e4f45185b50c37edeff4eb8fedc7e192c226079edf9b6c41831661b96",
+        "symbols": [
+          "_resolve_in_layers",
+          "declared_default"
+        ],
+        "role": "Outer MRO loop, inner context-layer walk, masking boundary, and concrete default fallback."
+      }
+    ],
+    "findings": [],
+    "disposition": "keep",
+    "validation": [
+      "release-ops validate-docs --require-audit --require-quadrants"
+    ]
+  }
+]

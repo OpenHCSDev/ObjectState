@@ -3,10 +3,9 @@
 **Editable, resolvable state for any object (dataclasses, callables and other parameterized objects), with lazy resolution and dual-axis inheritance**
 
 [![PyPI version](https://badge.fury.io/py/objectstate.svg)](https://badge.fury.io/py/objectstate)
-[![Documentation Status](https://readthedocs.org/projects/objectstate/badge/?version=latest)](https://objectstate.readthedocs.io/en/latest/?badge=latest)
+[![Documentation](https://img.shields.io/badge/docs-GitHub%20Pages-blue.svg)](https://openhcsdev.github.io/ObjectState/)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Coverage](https://raw.githubusercontent.com/trissim/objectstate/main/.github/badges/coverage.svg)](https://trissim.github.io/objectstate/coverage/)
 
 ## Features
 
@@ -283,7 +282,7 @@ class PartitionFilterConfig:
 - Decorated classes are injected as fields into `GlobalPipelineConfig`
 - Field name is snake_case of class name (e.g., `PartitionFilterConfig` → `partition_filter_config`)
 - Lazy version is automatically created (e.g., `LazyPartitionFilterConfig`)
-- Injection happens at end of module loading via `_inject_all_pending_fields()`
+- Injection rebuilds the global root dataclass via `_inject_multiple_fields_into_dataclass()`
 
 This enables a clean, modular configuration structure where each component's config is automatically part of the global configuration.
 
@@ -460,12 +459,12 @@ Most specific class → Least specific class (following Python's MRO)
 
 ## Documentation
 
-Full documentation available at [objectstate.readthedocs.io](https://objectstate.readthedocs.io)
+Full documentation is published at [openhcsdev.github.io/ObjectState](https://openhcsdev.github.io/ObjectState/).
 
 ## Requirements
 
 - Python 3.11+
-- ``python-introspect`` is the only runtime dependency
+- Runtime dependencies: `dill`, `pycodify`, and `python-introspect`
 
 ## License
 

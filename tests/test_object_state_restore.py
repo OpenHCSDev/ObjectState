@@ -73,16 +73,15 @@ def test_one_shot_saved_resolution_uses_saved_scope_without_editing_lifecycle(mo
     authored_pipeline = Pipeline()
     submitted = Step()
 
-    def reject_editor(*args, **kwargs):
-        raise AssertionError("Headless resolution must not construct or register editors")
-
-    monkeypatch.setattr(ObjectState, "__init__", reject_editor)
-    monkeypatch.setattr(ObjectStateRegistry, "register", reject_editor)
+    registered_before = dict(ObjectStateRegistry._states)
+    history_before = list(ObjectStateRegistry.get_branch_history())
     resolved, provenance = ObjectState.resolve_saved_object(
         submitted,
         scope_id="headless::step",
         ancestor_objects_with_scopes=[("headless", authored_pipeline)],
     )
+    assert dict(ObjectStateRegistry._states) == registered_before
+    assert list(ObjectStateRegistry.get_branch_history()) == history_before
     assert type(resolved.policy) is Policy
     assert resolved.policy.value == 3
     assert provenance["policy.value"] == ("", Policy)

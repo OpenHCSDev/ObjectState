@@ -18,6 +18,7 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Software Development :: Libraries :: Python Modules",
     "Topic :: Utilities",
 ]
@@ -25,8 +26,8 @@ keywords = ["configuration", "dataclass", "lazy", "inheritance", "contextvars", 
 
 dependencies = [
     "dill>=0.4.0",
-    "pycodify>=0.2.0",
-    "python-introspect>=0.3.0",
+    "pycodify>=0.2.3",
+    "python-introspect>=0.5.4",
 ]
 
 [project.optional-dependencies]
@@ -38,16 +39,17 @@ dev = [
     "mypy==2.3.0",
 ]
 docs = [
+    "docutils>=0.20",
     "sphinx>=7.0",
     "sphinx-rtd-theme>=2.0",
     "sphinx-autodoc-typehints>=1.25",
 ]
 
 [project.urls]
-Homepage = "https://github.com/OpenHCSDev/objectstate"
-Documentation = "https://objectstate.readthedocs.io"
-Repository = "https://github.com/OpenHCSDev/objectstate"
-Issues = "https://github.com/OpenHCSDev/objectstate/issues"
+Homepage = "https://github.com/OpenHCSDev/ObjectState"
+Documentation = "https://openhcsdev.github.io/ObjectState/"
+Repository = "https://github.com/OpenHCSDev/ObjectState"
+Issues = "https://github.com/OpenHCSDev/ObjectState/issues"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/objectstate"]
@@ -64,7 +66,6 @@ testpaths = ["tests"]
 python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
-addopts = "--cov=objectstate --cov-report=term-missing --cov-report=html"
 
 [tool.black]
 line-length = 100
@@ -82,3 +83,16 @@ python_version = "3.11"
 warn_return_any = true
 warn_unused_configs = true
 disallow_untyped_defs = true
+
+[tool.release-ops.docs]
+doc_root = "docs/source"
+audit_root = "docs/audits"
+require_audit = true
+require_quadrants = true
+project_title = "ObjectState"
+
+[tool.release-ops.website]
+display_title = "ObjectState"
+tagline = "Lazy dataclass configuration, dual-axis context inheritance, and DAG snapshot history for Python applications."
+docs_url = "https://openhcsdev.github.io/ObjectState/"
+github_repo = "OpenHCSDev/ObjectState"

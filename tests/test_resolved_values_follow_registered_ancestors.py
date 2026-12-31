@@ -400,17 +400,10 @@ def step_under_plate(request):
 
 
 @pytest.fixture
-def resolved_fields(monkeypatch):
+def resolved_fields():
     """The ``(config type, field)`` of every field resolution, in order."""
-    calls: list[tuple[type, str]] = []
-    resolve = dual_axis_resolver.resolve_with_provenance
-
-    def counting(container_type, field_name):
-        calls.append((container_type, field_name))
-        return resolve(container_type, field_name)
-
-    monkeypatch.setattr(dual_axis_resolver, "resolve_with_provenance", counting)
-    return calls
+    with dual_axis_resolver.record_resolved_fields() as calls:
+        yield calls
 
 
 def test_only_the_edited_field_is_resolved_again(step_under_plate, resolved_fields):

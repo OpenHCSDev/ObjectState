@@ -299,8 +299,18 @@ def test_answers_are_dropped_with_the_context_they_were_computed_from():
     assert stack_alive() is None
 
 
-def test_base_global_config_is_never_silently_absent(monkeypatch):
-    """A global config that cannot be looked up raises; it is not replaced by ``None``."""
-    monkeypatch.delattr("objectstate.global_config.get_live_global_config")
-    with pytest.raises(ImportError, match="get_live_global_config"):
-        get_base_global_config()
+def test_base_global_config_is_never_silently_absent():
+    """A global config that cannot be constructed or looked up raises instead of returning None."""
+    from objectstate.config import get_base_config_type, set_base_config_type
+
+    @dataclass
+    class UnconstructibleGlobalConfig:
+        required_token: str
+
+    previous_base = get_base_config_type()
+    try:
+        set_base_config_type(UnconstructibleGlobalConfig)
+        with pytest.raises(TypeError, match="required_token"):
+            get_base_global_config()
+    finally:
+        set_base_config_type(previous_base)

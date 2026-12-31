@@ -10,10 +10,23 @@ The resolver is completely generic and has no application-specific dependencies.
 
 import functools
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import MISSING, dataclass, fields, is_dataclass
-from typing import Any
 
 logger = logging.getLogger(__name__)
+_resolution_observers: list[list[tuple[type, str]]] = []
+
+
+@contextmanager
+def record_resolved_fields() -> Iterator[list[tuple[type, str]]]:
+    """Record ``(container_type, field_name)`` pairs resolved through ``resolve_with_provenance``."""
+    observed: list[tuple[type, str]] = []
+    _resolution_observers.append(observed)
+    try:
+        yield observed
+    finally:
+        _resolution_observers.remove(observed)
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,7 +41,7 @@ class ResolvedField:
     the nearest type in the MRO. Both are ``None`` when no layer holds such a type.
     """
 
-    value: Any
+    value: object
     source_scope: str | None
     source_type: type | None
 
@@ -48,7 +61,7 @@ def _normalize_to_base(t: type) -> type:
     return get_base_type_for_lazy(t) or t
 
 
-def _direct_owner_field_default(config_type: type, field_name: str) -> tuple[bool, Any]:
+def _direct_owner_field_default(config_type: type, field_name: str) -> tuple[bool, object]:
     """Return the default owned by config_type for field_name.
 
     Lazy config resolution intentionally forces inherited dataclass fields to
@@ -77,7 +90,7 @@ def _direct_owner_field_default(config_type: type, field_name: str) -> tuple[boo
     return False, None
 
 
-def declared_default(container_type: type, field_name: str) -> tuple[Any, type | None]:
+def declared_default(container_type: type, field_name: str) -> tuple[object, type | None]:
     """The value a field has when no context layer supplies one.
 
     In order: the default the base type declares for the field itself, the first
@@ -137,6 +150,8 @@ def resolve_with_provenance(container_type: type, field_name: str) -> ResolvedFi
             f"Cannot resolve {container_type.__name__}.{field_name}: "
             "no config context is active."
         )
+    for observer in _resolution_observers:
+        observer.append((container_type, field_name))
     return resolve_in_stack(stack, container_type, field_name)
 
 

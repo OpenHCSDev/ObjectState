@@ -11,7 +11,7 @@ from objectstate.object_state_registry import ObjectStateRegistry
 
 
 @dataclass
-class Dummy:
+class SampleConfig:
     x: int = 1
 
 
@@ -66,7 +66,7 @@ def test_thread_outside_any_block_does_not_see_another_threads_block() -> None:
 
 
 def test_snapshot_is_not_absorbed_into_another_threads_block() -> None:
-    state = ObjectState(Dummy(), scope_id="/plate::step_0")
+    state = ObjectState(SampleConfig(), scope_id="/plate::step_0")
     ObjectStateRegistry.register(state, _skip_snapshot=True)
 
     with HeldOpen(lambda: ObjectStateRegistry.atomic("worker edit")):
@@ -80,7 +80,7 @@ def test_snapshot_is_not_absorbed_into_another_threads_block() -> None:
 
 
 def test_atomic_success_in_another_thread_is_outermost_for_its_own_context() -> None:
-    state = ObjectState(Dummy(), scope_id="/plate::step_0")
+    state = ObjectState(SampleConfig(), scope_id="/plate::step_0")
     ObjectStateRegistry.register(state, _skip_snapshot=True)
 
     with HeldOpen(lambda: ObjectStateRegistry.atomic_success("worker edit")):
@@ -118,13 +118,13 @@ def test_block_follows_the_same_owner_as_config_context_across_tasks() -> None:
 
 
 def test_deferral_in_one_thread_does_not_queue_another_threads_invalidation() -> None:
-    state = ObjectState(Dummy(), scope_id="/plate::step_0")
+    state = ObjectState(SampleConfig(), scope_id="/plate::step_0")
     ObjectStateRegistry.register(state, _skip_snapshot=True)
 
     def invalidate() -> None:
         ObjectStateRegistry.invalidate_by_type_and_scope(
             scope_id="/plate::step_0",
-            changed_type=Dummy,
+            changed_type=SampleConfig,
             field_name="x",
         )
 

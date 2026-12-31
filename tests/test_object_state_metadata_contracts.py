@@ -24,12 +24,12 @@ def _reset_registry_and_history() -> None:
 
 
 @dataclass
-class Dummy:
+class SampleConfig:
     value: int = 1
 
 
 def test_namespaced_metadata_requires_registered_contract_on_write() -> None:
-    state = ObjectState(Dummy(), scope_id="metadata_contract_write")
+    state = ObjectState(SampleConfig(), scope_id="metadata_contract_write")
 
     with pytest.raises(KeyError, match="not registered"):
         state.metadata["contract_test.unregistered"] = "stale"
@@ -37,7 +37,7 @@ def test_namespaced_metadata_requires_registered_contract_on_write() -> None:
 
 def test_namespaced_metadata_requires_registered_contract_on_snapshot() -> None:
     _reset_registry_and_history()
-    state = ObjectState(Dummy(), scope_id="metadata_contract_snapshot")
+    state = ObjectState(SampleConfig(), scope_id="metadata_contract_snapshot")
     ObjectStateRegistry.register(state, _skip_snapshot=True)
 
     state.metadata = {"contract_test.injected_without_store": "stale"}
@@ -55,7 +55,7 @@ def test_registered_metadata_restores_through_time_travel() -> None:
             description="Verifies extension metadata participates in time travel.",
         )
     )
-    state = ObjectState(Dummy(), scope_id="metadata_contract_restore")
+    state = ObjectState(SampleConfig(), scope_id="metadata_contract_restore")
     ObjectStateRegistry.register(state, _skip_snapshot=True)
 
     state.set_extension_metadata(contract, "before")

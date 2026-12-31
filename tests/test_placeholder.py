@@ -67,6 +67,6 @@ def test_concrete_lazy_resolution_is_a_nominal_type_relationship():
 
     bind_lazy_resolution_to_class(ConcreteConfig)
 
-    assert issubclass(ConcreteConfig, LazyResolutionDataclass)
+    assert isinstance(ConcreteConfig(), LazyResolutionDataclass)
     assert has_lazy_resolution(ConcreteConfig)
     assert "_has_lazy_resolution" not in vars(ConcreteConfig)

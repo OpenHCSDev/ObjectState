@@ -22,17 +22,17 @@ a pair is kept and computed once per edit.
 from __future__ import annotations
 
 from collections import OrderedDict
-from dataclasses import dataclass, fields
-from typing import Any
+from dataclasses import dataclass
 
-from objectstate.field_access import is_dataclass_instance
+from objectstate.field_access import DataclassFieldAccess, is_dataclass_instance
+
 
 FieldKey = tuple[type, str]
 
 # How many (old object, new object) answers are kept. Each entry holds both
 # objects, so their ids cannot be given to other objects while it is kept.
 _KEPT_PAIRS = 64
-_differing_fields_of_pair: OrderedDict[tuple[int, int], tuple[Any, Any, frozenset[FieldKey]]] = (
+_differing_fields_of_pair: OrderedDict[tuple[int, int], tuple[object, object, frozenset[FieldKey]]] = (
     OrderedDict()
 )
 
@@ -48,8 +48,8 @@ class ResolutionSources:
     them.
     """
 
-    global_config: Any | None
-    ancestors: tuple[tuple[str, Any], ...]
+    global_config: object | None
+    ancestors: tuple[tuple[str, object], ...]
 
     def same_objects_as(self, other: ResolutionSources) -> bool:
         """Whether ``other`` holds the same objects at the same scopes."""
@@ -83,7 +83,7 @@ class ResolutionSources:
         return differing
 
 
-def _fields_that_differ(before: Any, now: Any) -> frozenset[FieldKey]:
+def _fields_that_differ(before: object, now: object) -> frozenset[FieldKey]:
     """``(config type, field name)`` pairs stored differently in two layer objects."""
     pair = (id(before), id(now))
     kept = _differing_fields_of_pair.get(pair)
@@ -96,7 +96,7 @@ def _fields_that_differ(before: Any, now: Any) -> frozenset[FieldKey]:
     return differing
 
 
-def _compare_layer_objects(before: Any, now: Any) -> set[FieldKey]:
+def _compare_layer_objects(before: object, now: object) -> set[FieldKey]:
     from objectstate.context_manager import extract_all_configs
 
     configs_before = extract_all_configs(before)
@@ -110,8 +110,10 @@ def _compare_layer_objects(before: Any, now: Any) -> set[FieldKey]:
         if config_before is config_now:
             continue
         names = {
-            f.name for config in (config_before, config_now) if config is not None
-            for f in fields(config)
+            name
+            for config in (config_before, config_now)
+            if config is not None
+            for name in DataclassFieldAccess.field_names(config)
         }
         if config_before is None or config_now is None:
             # A layer that starts or stops holding a config type changes where an
@@ -128,7 +130,7 @@ def _compare_layer_objects(before: Any, now: Any) -> set[FieldKey]:
     return differing
 
 
-def _stored(config: Any, name: str) -> Any:
+def _stored(config: object, name: str) -> object:
     """The raw field of a config, without lazy resolution; ``None`` when absent."""
     if config is None:
         return None
@@ -138,7 +140,7 @@ def _stored(config: Any, name: str) -> Any:
         return None
 
 
-def _same_stored_value(a: Any, b: Any) -> bool:
+def _same_stored_value(a: object, b: object) -> bool:
     """Equality of two stored values that never resolves a lazy field.
 
     Dataclass instances are compared field by field on their stored values: their
@@ -151,7 +153,10 @@ def _same_stored_value(a: Any, b: Any) -> bool:
     if type(a) is not type(b):
         return False
     if is_dataclass_instance(a):
-        return all(_same_stored_value(_stored(a, f.name), _stored(b, f.name)) for f in fields(a))
+        return all(
+            _same_stored_value(_stored(a, name), _stored(b, name))
+            for name in DataclassFieldAccess.ordered_field_names(a)
+        )
     try:
         return bool(a == b)
     except Exception:

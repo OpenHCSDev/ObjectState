@@ -212,17 +212,27 @@ def test_injected_global_config_preserves_metadata_and_validation(
         "MetadataValidationRoot",
         "LazyInjectedConstraintConfig",
     )
-    for generated_name in generated_names:
-        monkeypatch.setattr(module, generated_name, None, raising=False)
+    prior_globals = {
+        name: vars(module)[name] for name in generated_names if name in vars(module)
+    }
+    try:
+        for generated_name in generated_names:
+            vars(module).pop(generated_name, None)
 
-    _inject_multiple_fields_into_dataclass(
-        GlobalMetadataValidationRoot,
-        [ConfigInjection(InjectedConstraintConfig, "injected_constraint_config")],
-    )
+        _inject_multiple_fields_into_dataclass(
+            GlobalMetadataValidationRoot,
+            [ConfigInjection(InjectedConstraintConfig, "injected_constraint_config")],
+        )
 
-    rebuilt_global = module.GlobalMetadataValidationRoot
-    lazy_global = module.MetadataValidationRoot
-    lazy_injected = module.LazyInjectedConstraintConfig
+        rebuilt_global = module.GlobalMetadataValidationRoot
+        lazy_global = module.MetadataValidationRoot
+        lazy_injected = module.LazyInjectedConstraintConfig
+    finally:
+        for generated_name in generated_names:
+            if generated_name in prior_globals:
+                vars(module)[generated_name] = prior_globals[generated_name]
+            else:
+                vars(module).pop(generated_name, None)
 
     assert rebuilt_global.__doc__ == GlobalMetadataValidationRoot.__doc__
     assert lazy_global.__doc__ == GlobalMetadataValidationRoot.__doc__

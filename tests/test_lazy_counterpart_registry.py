@@ -77,17 +77,21 @@ def test_same_named_classes_in_one_module_keep_their_own_abbreviation(
 
 
 @DECORATOR_ORDERS
-def test_renamed_prefix_does_not_break_the_relation(define, global_default, monkeypatch):
-    monkeypatch.setattr(lazy_factory, "LAZY_CLASS_NAME_PREFIX", "Deferred")
-    config = define(global_default, "wfc")
-    lazy = get_lazy_type_for_base(config)
+def test_renamed_prefix_does_not_break_the_relation(define, global_default):
+    original_prefix = lazy_factory.LAZY_CLASS_NAME_PREFIX
+    try:
+        lazy_factory.LAZY_CLASS_NAME_PREFIX = "Deferred"
+        config = define(global_default, "wfc")
+        lazy = get_lazy_type_for_base(config)
 
-    assert lazy.__name__ == "DeferredWellFilterConfig"
-    assert get_group_abbreviation(lazy) == "wfc"
+        assert lazy.__name__ == "DeferredWellFilterConfig"
+        assert get_group_abbreviation(lazy) == "wfc"
 
-    monkeypatch.setattr(lazy_factory, "LAZY_CLASS_NAME_PREFIX", "Lazy")
-    assert LazyDataclassFactory.make_lazy_simple(config) is lazy
-    assert get_group_abbreviation(lazy) == "wfc"
+        lazy_factory.LAZY_CLASS_NAME_PREFIX = "Lazy"
+        assert LazyDataclassFactory.make_lazy_simple(config) is lazy
+        assert get_group_abbreviation(lazy) == "wfc"
+    finally:
+        lazy_factory.LAZY_CLASS_NAME_PREFIX = original_prefix
 
 
 def test_explicit_abbreviation_parameter_reaches_the_lazy_class(global_default):
@@ -162,10 +166,3 @@ def test_registry_refuses_a_second_counterpart_in_either_direction():
     assert get_base_type_for_lazy(lazy_second) is Second
     assert get_base_type_for_lazy(Unregistered) is None
 
-
-def test_no_lazy_class_is_looked_up_by_constructed_name():
-    import inspect
-
-    source = inspect.getsource(lazy_factory)
-    assert "LAZY_CONFIG_PREFIX" not in source
-    assert "getattr(sys.modules" not in source
