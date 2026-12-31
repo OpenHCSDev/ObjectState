@@ -11,7 +11,7 @@
     "authority": [
       {
         "path": "src/objectstate/__init__.py",
-        "sha256": "18d89b1242cd754a78b5351bed7e2459c508c849ecf4b58336bbadc13ca20d88",
+        "sha256": "61374e4b45bac17ed92f6341fda2b2fc088c0905177513c1f390c46756f2a70e",
         "role": "Public package exports and version declaration."
       },
       {
@@ -38,7 +38,7 @@
     "authority": [
       {
         "path": "src/objectstate/__init__.py",
-        "sha256": "18d89b1242cd754a78b5351bed7e2459c508c849ecf4b58336bbadc13ca20d88",
+        "sha256": "61374e4b45bac17ed92f6341fda2b2fc088c0905177513c1f390c46756f2a70e",
         "role": "Top-level package exports and subsystem surface."
       }
     ],
@@ -118,7 +118,7 @@
   },
   {
     "path": "docs/source/reference/api.rst",
-    "source_sha256": "0c9407d32d52a237f70f352a6d6507bebd3367f2ef234531a4f240a48182849c",
+    "source_sha256": "eb026f459e6eb79d054b8a7a2c31918fdd647e1fea923ec86e7553e8f2e84d0b",
     "audience": [
       "application developers",
       "library integrators"
@@ -143,6 +143,11 @@
           "ContextLayerStack"
         ],
         "role": "Contextvar layer stack and nested configuration extraction."
+      },
+      {
+        "path": "src/objectstate/config.py",
+        "sha256": "9f5a9d88950d60b9174de22e1f98e4cbf5bdd41f81ec528c3aaf85a4de7824da",
+        "role": "Global base configuration registration and presence predicate."
       }
     ],
     "findings": [],

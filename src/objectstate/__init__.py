@@ -116,6 +116,7 @@ from objectstate.global_config import (
 from objectstate.config import (
     set_base_config_type,
     get_base_config_type,
+    has_base_config_type,
 )
 
 # Field access authority
@@ -180,6 +181,7 @@ __all__ = [
     # Configuration
     'set_base_config_type',
     'get_base_config_type',
+    'has_base_config_type',
     # Field access authority
     'DataclassFieldAccess',
     'DottedFieldPath',

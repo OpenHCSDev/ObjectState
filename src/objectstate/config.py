@@ -37,6 +37,11 @@ def set_base_config_type(config_type: Type) -> None:
     _base_config_type = config_type
 
 
+def has_base_config_type() -> bool:
+    """Return whether a base configuration type has been registered."""
+    return _base_config_type is not None
+
+
 def get_base_config_type() -> Type:
     """
     Get the base configuration type.
