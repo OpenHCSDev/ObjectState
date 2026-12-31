@@ -2,7 +2,7 @@
 import pytest
 from dataclasses import dataclass
 
-from objectstate import set_base_config_type, get_base_config_type
+from objectstate import set_base_config_type, get_base_config_type, has_base_config_type
 import objectstate.config as config_module
 
 
@@ -45,3 +45,17 @@ def test_set_base_config_type_override():
 
     set_base_config_type(Config2)
     assert get_base_config_type() == Config2
+
+
+def test_has_base_config_type_tracks_registration():
+    import objectstate.config as config_mod
+    previous = config_mod._base_config_type
+    try:
+        config_mod._base_config_type = None
+        assert has_base_config_type() is False
+        class SampleConfig:
+            pass
+        set_base_config_type(SampleConfig)
+        assert has_base_config_type() is True
+    finally:
+        config_mod._base_config_type = previous
