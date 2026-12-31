@@ -82,8 +82,8 @@ def test_config_context_nested(global_config, pipeline_config):
         with config_context(pipeline_config):
             inner = get_current_temp_global()
             # Should have both configs merged - inner context merges pipeline values
-            assert hasattr(inner, 'output_dir')  # from global
-            assert hasattr(inner, 'batch_size')  # from pipeline
+            assert inner.output_dir == "/data"
+            assert inner.batch_size == pipeline_config.batch_size
 
 
 def test_config_context_cleanup(global_config):

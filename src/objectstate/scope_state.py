@@ -3,17 +3,19 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from typing import ClassVar, Generic, TypeVar, cast
+from typing import ClassVar, Generic, TypeVar
+from weakref import WeakKeyDictionary
 
 from objectstate.object_state import ObjectState
 from objectstate.scope_key import ScopeKey
+
+Author = TypeVar("Author", bound="ScopeState")
 
 
 class _ScopeClass:
     """One scope declaration; Python owns its parent order and C3 linearization."""
 
-    state: ClassVar[ScopeState]
-    author: ClassVar[ScopeState]
+    _states_by_provider: ClassVar[WeakKeyDictionary[type, ScopeState]] = WeakKeyDictionary()
 
     @classmethod
     def states(cls) -> Iterator[ScopeState]:
@@ -21,8 +23,8 @@ class _ScopeClass:
         for provider in cls.__mro__:
             if provider is _ScopeClass:
                 break
-            state = cast(type[_ScopeClass], provider).state
-            if state not in seen:
+            state = cls._states_by_provider.get(provider)
+            if state is not None and state not in seen:
                 seen.add(state)
                 yield state
 
@@ -46,29 +48,34 @@ class ScopeState(ObjectState):
         parents: tuple[ScopeState, ...] = (),
     ) -> None:
         self._scope_provider: type[_ScopeClass] = type(
-            type(self).__name__, (_ScopeClass,), self._scope_namespace()
+            type(self).__name__, (_ScopeClass,), {}
         )
+        _ScopeClass._states_by_provider[self._scope_provider] = self
         self._scope_class: type[_ScopeClass] = type(
             type(self).__name__, (self._scope_provider, *self._scope_bases(parents)), {}
         )
+        _ScopeClass._states_by_provider[self._scope_class] = self
         super().__init__(object_instance, scope_id=scope_id)
         for parent in self.parent_scopes:
             parent.on_state_changed(self._ancestor_changed)
 
+    def _author_provider(self) -> type[_ScopeClass]:
+        return self._scope_provider
+
     def _scope_bases(self, parents: tuple[ScopeState, ...]) -> tuple[type[_ScopeClass], ...]:
         return tuple(parent._scope_class for parent in parents)
-
-    def _scope_namespace(self) -> dict[str, object]:
-        return {"state": self, "author": self}
 
     @property
     def parent_scopes(self) -> tuple[ScopeState, ...]:
         """The direct parents declared once in this scope's native base list."""
-        return tuple(
-            cast(type[_ScopeClass], parent).state
-            for parent in self._scope_class.__bases__
-            if parent is not self._scope_provider
-        )
+        result: list[ScopeState] = []
+        for parent in self._scope_class.__bases__:
+            if parent is self._scope_provider:
+                continue
+            state = _ScopeClass._states_by_provider.get(parent)
+            if state is not None:
+                result.append(state)
+        return tuple(result)
 
     @property
     def scope_mro(self) -> tuple[ScopeState, ...]:
@@ -96,9 +103,6 @@ class ScopeState(ObjectState):
         self._on_resolved_changed_callbacks.clear()
 
 
-Author = TypeVar("Author", bound=ScopeState)
-
-
 class ScopeContextState(ScopeState, Generic[Author]):
     """One view of an authored scope, with its own inherited values and caches.
 
@@ -116,26 +120,27 @@ class ScopeContextState(ScopeState, Generic[Author]):
         author: Author,
         parents: tuple[ScopeState, ...] = (),
     ) -> None:
+        self._author: Author = author
         super().__init__(object_instance, scope_id=scope_id, parents=(author, *parents))
+
+    def _author_provider(self) -> type[_ScopeClass]:
+        return self._author._author_provider()
 
     def _scope_bases(self, parents: tuple[ScopeState, ...]) -> tuple[type[_ScopeClass], ...]:
         author, *inherited = parents
         return (
-            cast(ScopeState, author.edit_state)._scope_provider,
+            author._author_provider(),
             *(parent._scope_class for parent in inherited),
         )
-
-    def _scope_namespace(self) -> dict[str, object]:
-        return {"state": self}
 
     @property
     def author(self) -> Author:
         """The authoring provider inherited through native attribute lookup."""
-        return cast(Author, self._scope_class.author)
+        return self._author
 
     @property
     def edit_state(self) -> Author:
-        return self.author
+        return self._author
 
     def release_context(self) -> None:
         """Release this view's subscriptions without closing its saved author."""

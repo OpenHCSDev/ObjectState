@@ -11,7 +11,9 @@ from abc import ABC
 from contextlib import contextmanager
 from dataclasses import MISSING, dataclass, field, fields, is_dataclass, make_dataclass
 from functools import lru_cache
-from typing import Any, Callable, Dict, List, Optional, Tuple, Type, get_type_hints
+from typing import Callable, Dict, List, Optional, Tuple, Type, TypeVar, get_type_hints
+
+_LazyValueT = TypeVar("_LazyValueT")
 
 from python_introspect import (
     make_optional,
@@ -20,7 +22,7 @@ from python_introspect import (
     resolve_optional,
 )
 
-from objectstate.field_access import is_dataclass_instance
+from objectstate.field_access import DataclassFieldAccess, is_dataclass_instance
 from objectstate.ui_visibility import mark_ui_hidden_config
 
 # Note: dual_axis_resolver_recursive and lazy_placeholder imports kept inline to avoid circular imports
@@ -32,15 +34,6 @@ _lazy_type_registry: Dict[Type, Type] = {}
 # Reverse registry for base class to lazy dataclass mapping (for O(1) lookup)
 _base_to_lazy_registry: Dict[Type, Type] = {}
 
-
-def _resolved_dataclass_annotations(dataclass_type: type) -> Dict[str, object]:
-    """Resolve declarations even while a class decorator precedes module binding."""
-
-    return get_type_hints(
-        dataclass_type,
-        localns={dataclass_type.__name__: dataclass_type},
-        include_extras=True,
-    )
 
 
 _PRESERVED_RECREATED_DUNDERS = frozenset({"__post_init__", "__registry_key__"})
@@ -187,10 +180,10 @@ def rebuild_with_none_defaults(
         # All fields get None (for lazy classes)
         field_names_to_none = {f.name for f in fields(cls)}
 
-    annotations = _resolved_dataclass_annotations(cls)
+    annotations = get_type_hints(cls, localns={cls.__name__: cls}, include_extras=True)
 
     # Build field definitions
-    field_defs = []
+    field_defs: list[tuple[str, object, object]] = []
     for f in fields(cls):
         declared_type = annotations.get(f.name, f.type)
         if f.name in field_names_to_none:
@@ -281,7 +274,7 @@ def replace_raw(instance, **changes):
 
 
 
-def retain_only_authored_paths(value, authored_field_paths) -> Any:
+def retain_only_authored_paths(value: _LazyValueT, authored_field_paths) -> _LazyValueT:
     """Copy a lazy dataclass, marking only ``authored_field_paths`` as explicitly set.
 
     An ObjectState rebuild constructs every nested lazy dataclass from all its
@@ -298,7 +291,6 @@ def retain_only_authored_paths(value, authored_field_paths) -> Any:
 
 
 def _copy_with_only_authored_paths(value, prefix, authored_field_paths):
-    from objectstate.field_access import DataclassFieldAccess
 
     field_values = {}
     for field_definition in fields(value):
@@ -513,7 +505,7 @@ def _declared_config_field_names(
     if not is_dataclass(owner_type):
         raise TypeError(f"{owner_type!r} is not a dataclass type.")
     config_base = get_base_type_for_lazy(config_type) or config_type
-    annotations = _resolved_dataclass_annotations(owner_type)
+    annotations = get_type_hints(owner_type, localns={owner_type.__name__: owner_type}, include_extras=True)
     return tuple(
         field_definition.name
         for field_definition in fields(owner_type)
@@ -578,26 +570,26 @@ def bind_lazy_resolution_to_class(cls: Type) -> None:
         return
 
     lazy_getattribute = _create_lazy_getattribute()
-    cls.__getattribute__ = lazy_getattribute
+    type.__setattr__(cls, "__getattribute__", lazy_getattribute)
     LazyResolutionDataclass.register(cls)
 
 
-def _create_lazy_resolver() -> Callable[[Any, str], Any]:
+def _create_lazy_resolver() -> Callable[[object, str], object]:
     """Create the method that resolves one field in the active context."""
     from objectstate.dual_axis_resolver import resolve_with_provenance
 
-    def _resolve_field_value(self, field_name: str) -> Any:
+    def _resolve_field_value(self, field_name: str) -> object:
         return resolve_with_provenance(type(self), field_name).value
 
     return _resolve_field_value
 
 
-def _create_lazy_getattribute() -> Callable[[Any, str], Any]:
+def _create_lazy_getattribute() -> Callable[[object, str], object]:
     """Create lazy __getattribute__: a None field reads its value from the active context."""
     from objectstate.context_manager import context_layer_stack
     from objectstate.dual_axis_resolver import declared_default, resolve_in_stack
 
-    def __getattribute__(self: Any, name: str) -> Any:
+    def __getattribute__(self: object, name: str) -> object:
         value = object.__getattribute__(self, name)
         # Fast path: non-None values never need resolution
         if value is not None:
@@ -622,7 +614,7 @@ def _create_lazy_getattribute() -> Callable[[Any, str], Any]:
             return resolved_value
 
         # A nested dataclass field that nothing supplies reads as an empty instance.
-        field_obj = _cls.__dict__['_fields_by_name'].get(name)
+        field_obj = _cls._fields_by_name.get(name)
         if field_obj and is_dataclass(field_obj.type):
             return field_obj.type()
         return None
@@ -630,7 +622,7 @@ def _create_lazy_getattribute() -> Callable[[Any, str], Any]:
     return __getattribute__
 
 
-def _create_to_base_config(base_class: Type) -> Callable[[Any], Any]:
+def _create_to_base_config(base_class: Type) -> Callable[[object], object]:
     """Create base config converter method."""
     def to_base_config(self):
         # CRITICAL FIX: Use object.__getattribute__ to preserve raw None values
@@ -714,7 +706,7 @@ def _create_from_config(base_class: Type) -> classmethod:
     return classmethod(from_config)
 
 
-def _create_lazy_class_methods() -> Dict[str, Any]:
+def _create_lazy_class_methods() -> Dict[str, classmethod]:
     """Create class-level utility methods."""
     return {
         WITH_DEFAULTS_METHOD: classmethod(lambda cls: cls()),
@@ -738,7 +730,7 @@ class LazyDataclassFactory:
     def _introspect_dataclass_fields(
         base_class: Type,
         debug_template: str,
-    ) -> List[Tuple[str, Type, None]]:
+    ) -> list[tuple[str, object, object]]:
         """
         Introspect dataclass fields for lazy loading.
 
@@ -746,8 +738,8 @@ class LazyDataclassFactory:
         if they lack defaults. Complex logic handles type unwrapping and lazy nesting.
         """
         base_fields = fields(base_class)
-        annotations = _resolved_dataclass_annotations(base_class)
-        lazy_field_definitions = []
+        annotations = get_type_hints(base_class, localns={base_class.__name__: base_class}, include_extras=True)
+        lazy_field_definitions: list[tuple[str, object, object]] = []
 
         for field_definition in base_fields:
             # Check if field has default value or factory
@@ -786,6 +778,7 @@ class LazyDataclassFactory:
             # This allows getattr(pipeline_config, 'path_planning_config') to return an instance.
             # Non-dataclass fields still default to None for placeholder inheritance.
             # CRITICAL: Always preserve metadata from original field (e.g., ui_hidden flag)
+            field_def: tuple[str, object, object]
             if lazy_nested_type is not None:
                 final_field_type = field_type
                 # Nested dataclass field: use default_factory so accessing returns an instance
@@ -989,13 +982,15 @@ def patch_lazy_constructors(types: Optional[List[Type]] = None):
         types: Optional list of lazy types to patch. If None, uses every type
             in the authoritative lazy-to-base registry.
 
-    Usage:
+    Usage::
+
         # Patch during code execution
         with patch_lazy_constructors():
             exec(code_string, namespace)
             # Lazy dataclasses created during exec() will preserve None values
 
-    Example:
+    Example::
+
         # Without patching:
         LazyZarrConfig(compression='gzip')  # All unspecified fields resolve to defaults
 
@@ -1015,7 +1010,7 @@ def patch_lazy_constructors(types: Optional[List[Type]] = None):
         return
 
     # Store original constructors
-    original_constructors: Dict[Type, callable] = {}
+    original_constructors: Dict[Type, Callable[..., None]] = {}
 
     # Patch all lazy types
     for lazy_type in lazy_types:
@@ -1033,8 +1028,8 @@ def patch_lazy_constructors(types: Optional[List[Type]] = None):
                 for field_definition in dataclasses.fields(dataclass_type):
                     if field_definition.name in kwargs:
                         value = kwargs[field_definition.name]
-                    elif field_definition.default_factory is not dataclasses.MISSING:  # type: ignore
-                        value = field_definition.default_factory()
+                    elif callable(factory := field_definition.default_factory):
+                        value = factory()
                     elif field_definition.default is not dataclasses.MISSING:
                         value = field_definition.default
                     else:
@@ -1070,7 +1065,7 @@ def patch_lazy_constructors(types: Optional[List[Type]] = None):
 
 
 
-def resolve_lazy_configurations_for_serialization(data: Any) -> Any:
+def resolve_lazy_configurations_for_serialization(data: object) -> object:
     """
     Recursively resolve lazy dataclass instances to concrete values for serialization.
 
@@ -1093,11 +1088,8 @@ def resolve_lazy_configurations_for_serialization(data: Any) -> Any:
         # This is a lazy dataclass - resolve fields using getattr() within the active context
         # getattr() triggers lazy __getattribute__ which uses config_context() for resolution
         resolved_fields = {}
-        for f in fields(data):
-            # CRITICAL: Use getattr() to trigger lazy resolution via context
-            # The active config_context() provides the hierarchy for resolution
-            resolved_value = getattr(data, f.name)
-            resolved_fields[f.name] = resolved_value
+        for field_name in DataclassFieldAccess.ordered_field_names(data):
+            resolved_fields[field_name] = getattr(data, field_name)
 
         # Create base config instance with resolved values
         resolved_data = base_type(**resolved_fields)
@@ -1201,7 +1193,8 @@ class abbreviation:
     1. Class decorator: @abbreviation('wfc') to set class abbreviation
     2. In Annotated types: Annotated[Type, abbreviation('pf')] for field abbreviation
 
-    Examples:
+    Examples::
+
         @abbreviation('wfc')
         @global_pipeline_config
         @dataclass
@@ -1455,12 +1448,6 @@ def create_global_default_decorator(target_config_class: Type):
     return global_default_decorator
 
 
-def _inject_all_pending_fields():
-    """Inject all accumulated fields at once."""
-    for target_class, configs in _pending_injections.items():
-        if configs:  # Only inject if there are configs to inject
-            _inject_multiple_fields_into_dataclass(target_class, configs)
-
 def _camel_to_snake(name: str) -> str:
     """Convert CamelCase to snake_case for field names."""
     s1 = re.sub('(.)([A-Z][a-z]+)', r'\1_\2', name)
@@ -1470,7 +1457,7 @@ def _inject_multiple_fields_into_dataclass(target_class: Type, configs: List[Con
     """Mathematical simplification: Batch field injection with direct dataclass recreation."""
     # Imports moved to top-level
 
-    annotations = _resolved_dataclass_annotations(target_class)
+    annotations = get_type_hints(target_class, localns={target_class.__name__: target_class}, include_extras=True)
     existing_fields = [
         (f.name, annotations.get(f.name, f.type), copy.copy(f))
         for f in fields(target_class)
@@ -1532,6 +1519,14 @@ def _inject_multiple_fields_into_dataclass(target_class: Type, configs: List[Con
     _register_lazy_class(lazy_global_class, lazy_global_class_name, target_class.__module__)
 
 
+
+
+
+def _inject_all_pending_fields():
+    """Inject all accumulated fields at once."""
+    for target_class, configs in _pending_injections.items():
+        if configs:  # Only inject if there are configs to inject
+            _inject_multiple_fields_into_dataclass(target_class, configs)
 
 
 

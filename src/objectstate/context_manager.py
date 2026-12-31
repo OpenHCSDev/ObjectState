@@ -23,7 +23,7 @@ import threading
 from collections import deque
 from collections.abc import Sequence
 from contextlib import ExitStack, contextmanager
-from typing import Any, Dict, get_type_hints
+from typing import Dict, get_type_hints
 from dataclasses import fields, is_dataclass
 from python_introspect import resolve_annotated, resolve_optional
 
@@ -55,14 +55,14 @@ class ContextLayer:
 
     __slots__ = ("scope_id", "obj", "masks_outer_layers", "_configs")
 
-    def __init__(self, scope_id: str | None, obj: Any, masks_outer_layers: bool = False):
+    def __init__(self, scope_id: str | None, obj: object, masks_outer_layers: bool = False):
         self.scope_id = scope_id
         self.obj = obj
         self.masks_outer_layers = masks_outer_layers
-        self._configs: dict[type, Any] | None = None
+        self._configs: dict[type, object] | None = None
 
     @property
-    def configs(self) -> dict[type, Any]:
+    def configs(self) -> dict[type, object]:
         """The config instances this layer holds, by type. Extracted once per layer."""
         configs = self._configs
         if configs is None:
@@ -85,7 +85,7 @@ class ContextLayerStack:
 
     def __init__(self, layers: tuple[ContextLayer, ...] = ()):
         self.layers = layers
-        self.resolved_fields: dict[tuple[type, str], Any] = {}
+        self.resolved_fields: dict[tuple[type, str], object] = {}
 
     def with_layer(self, layer: ContextLayer) -> "ContextLayerStack":
         return ContextLayerStack(self.layers + (layer,))
@@ -194,7 +194,8 @@ def config_context(
                  supplies. A layer entered without one supplies values all the same and
                  is reported with source scope ``None``.
 
-    Usage:
+    Usage::
+
         # UI operations (default - uses LIVE)
         with config_context(orchestrator.pipeline_config):
             # UI sees unsaved global config edits
@@ -550,6 +551,7 @@ def build_context_stack(
     attribute access against whatever ``config_context`` is entered.
 
     Layers, outermost first:
+
     1. The global config, under scope ``""``. When ``object_instance`` is itself a
        global config, a fresh instance of its type holding the declared defaults is
        entered above it, also under scope ``""``, and masks it.
@@ -594,7 +596,7 @@ def build_context_stack(
         yield
 
 
-def merge_configs(base, overrides: Dict[str, Any]):
+def merge_configs(base, overrides: Dict[str, object]):
     """
     Merge overrides into base config, creating new immutable instance.
 
@@ -669,14 +671,14 @@ def _declared_config_fields(dataclass_type: type) -> tuple[tuple[str, type], ...
     return tuple(declared)
 
 
-def extract_all_configs(context_obj) -> Dict[type, Any]:
+def extract_all_configs(context_obj) -> Dict[type, object]:
     """Read every declared nested configuration, retaining its nominal identity.
 
     Each stored object is visited once. Repeated paths to the same object are
     shared; different objects claiming the same config type still refuse.
     Stored values are read without invoking lazy resolution in the layer being built.
     """
-    configs: Dict[type, Any] = {}
+    configs: Dict[type, object] = {}
     pending = deque([(context_obj, "context object")])
     visited: set[int] = set()
     while pending:
@@ -697,7 +699,7 @@ def extract_all_configs(context_obj) -> Dict[type, Any]:
                     )
                 pending.append((value, f"{source}.{field_name}"))
         else:
-            children: Dict[type, Any] = {}
+            children: Dict[type, object] = {}
             _extract_from_object_attributes_typed(current, children)
             pending.extend((child, f"{source}.{kind.__name__}")
                            for kind, child in children.items())
@@ -705,8 +707,8 @@ def extract_all_configs(context_obj) -> Dict[type, Any]:
 
 
 def _record_config_instance(
-    configs: Dict[type, Any],
-    config_instance: Any,
+    configs: Dict[type, object],
+    config_instance: object,
     *,
     source: str,
 ) -> None:
@@ -725,7 +727,7 @@ def _record_config_instance(
     configs[base_type] = config_instance
 
 
-def _extract_from_object_attributes_typed(obj, configs: Dict[type, Any]) -> None:
+def _extract_from_object_attributes_typed(obj, configs: Dict[type, object]) -> None:
     """
     Type-safe extraction from object attributes for non-dataclass objects.
 

@@ -30,14 +30,11 @@ from objectstate.field_access import DataclassFieldAccess, is_dataclass_instance
 from objectstate.lazy_factory import LazyDataclass, LazyResolutionDataclass
 
 
-def _set_field_names(value: LazyDataclass) -> frozenset[str]:
-    return frozenset(object.__getattribute__(value, "_explicitly_set_fields"))
-
 
 def lazy_dataclass_carries_values(value: LazyDataclass) -> bool:
     """Whether a lazy dataclass has a constructor-set field or a concrete value."""
 
-    return bool(_set_field_names(value)) or any(
+    return bool(frozenset(object.__getattribute__(value, '_explicitly_set_fields'))) or any(
         DataclassFieldAccess.raw_value(value, field.name) is not None
         for field in fields(value)
     )
@@ -78,7 +75,7 @@ def field_needs_source(current: object, default: object, context: FormatContext)
     return current != default
 
 
-def _field_default(field: Field) -> object:
+def _field_default(field: Field[object]) -> object:
     if field.default is not MISSING:
         return field.default
     if field.default_factory is not MISSING:
@@ -93,7 +90,7 @@ class LazyResolutionFormatter(SourceFormatter):
     def can_format(self, value: object) -> bool:
         return isinstance(value, self.formats)
 
-    def clean_field_needs_source(self, value: object, field: Field, current: object) -> bool:
+    def clean_field_needs_source(self, value: object, field: Field[object], current: object) -> bool:
         return not raw_values_equal(current, _field_default(field))
 
     def format(self, value: object, context: FormatContext) -> SourceFragment:
@@ -123,10 +120,10 @@ class LazyDataclassFormatter(LazyResolutionFormatter):
     priority = 37
     formats = LazyDataclass
 
-    def clean_field_needs_source(self, value: object, field: Field, current: object) -> bool:
+    def clean_field_needs_source(self, value: object, field: Field[object], current: object) -> bool:
         if current is None:
             return False
-        if field.name in _set_field_names(value):
+        if field.name in frozenset(object.__getattribute__(value, "_explicitly_set_fields")):
             return True
         if isinstance(current, LazyDataclass):
             return lazy_dataclass_carries_values(current)

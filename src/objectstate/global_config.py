@@ -23,15 +23,13 @@ Threads play no part: the registry is one per process and so is the stored
 object, so every thread reads the same global config.
 """
 
-from typing import Any
-
 from objectstate.scope_key import ScopeKey
 
 # What ``set_global_config`` stored while no state held the global config.
-_stored_global_configs: dict[type, Any] = {}
+_stored_global_configs: dict[type, object] = {}
 
 
-_registry_class: Any = None
+_registry_class = None
 
 
 def _registry():
@@ -48,7 +46,7 @@ def _state_holding(config_type: type):
     return _registry().global_config_state(config_type)
 
 
-def set_global_config(config_type: type, config: Any) -> None:
+def set_global_config(config_type: type, config: object) -> None:
     """Make ``config`` the global config of ``config_type``, live and saved.
 
     With a state of that type registered at the global scope this replaces the
@@ -80,7 +78,7 @@ def forget_stored_global_config(config_type: type) -> None:
         _registry().resolve_again_below((ScopeKey(""),))
 
 
-def get_live_global_config(config_type: type) -> Any | None:
+def get_live_global_config(config_type: type) -> object | None:
     """The global config with unsaved edits, or ``None`` when there is none."""
     state = _state_holding(config_type)
     if state is None:
@@ -88,7 +86,7 @@ def get_live_global_config(config_type: type) -> Any | None:
     return state.object_for_resolution()
 
 
-def get_saved_global_config(config_type: type) -> Any | None:
+def get_saved_global_config(config_type: type) -> object | None:
     """The global config as last saved, or ``None`` when there is none."""
     state = _state_holding(config_type)
     if state is None:

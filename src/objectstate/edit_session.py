@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Callable, Generic, TypeVar, cast
+from typing import TYPE_CHECKING, Generic, TypeVar
 
 if TYPE_CHECKING:
     from objectstate.object_state import ObjectState
@@ -23,8 +24,8 @@ class ObjectStateEditSession(Generic[EditedObjectT]):
     """
 
     state_provider: Callable[[], ObjectState | None]
+    expected_type: type[EditedObjectT]
     fallback_object: EditedObjectT | None = None
-    expected_type: type[EditedObjectT] | None = None
 
     @property
     def state(self) -> ObjectState | None:
@@ -40,27 +41,27 @@ class ObjectStateEditSession(Generic[EditedObjectT]):
 
     def to_object(self, *, update_delegate: bool = False) -> EditedObjectT:
         state = self.state
-        if state is None:
-            value = self.fallback_object
-        else:
-            value = state.to_object(update_delegate=update_delegate)
-
+        value: object = (
+            self.fallback_object
+            if state is None
+            else state.to_object(update_delegate=update_delegate)
+        )
         if value is None:
             raise RuntimeError("ObjectStateEditSession has no object to reconstruct")
-        if self.expected_type is not None and not isinstance(value, self.expected_type):
+        if not isinstance(value, self.expected_type):
             raise TypeError(
                 "ObjectStateEditSession reconstructed "
                 f"{type(value).__name__}; expected {self.expected_type.__name__}"
             )
-        return cast(EditedObjectT, value)
+        return value
 
-    def parameter_value(self, parameter_name: str):
+    def parameter_value(self, parameter_name: str) -> object:
         state = self.require_state(parameter_name)
         if parameter_name not in state.parameters:
             raise KeyError(f"ObjectState parameter does not exist: {parameter_name!r}")
         return state.parameters[parameter_name]
 
-    def update_parameter(self, parameter_name: str, value) -> None:
+    def update_parameter(self, parameter_name: str, value: object) -> None:
         state = self.require_state(parameter_name)
         if parameter_name not in state.parameters:
             raise KeyError(f"ObjectState parameter does not exist: {parameter_name!r}")

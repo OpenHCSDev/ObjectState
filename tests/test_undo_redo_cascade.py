@@ -28,7 +28,7 @@ def _reset_registry_and_history() -> None:
 
 
 @dataclass
-class Dummy:
+class SampleConfig:
     x: int = 1
 
 
@@ -67,8 +67,8 @@ def test_cascade_unregister_preserves_states_for_time_travel_restore() -> None:
     step_scope = f"{plate_scope}::functionstep_4"
     func_scope = f"{step_scope}::function_0"
 
-    step_state = ObjectState(Dummy(), scope_id=step_scope)
-    func_state = ObjectState(Dummy(), scope_id=func_scope, parent_state=step_state)
+    step_state = ObjectState(SampleConfig(), scope_id=step_scope)
+    func_state = ObjectState(SampleConfig(), scope_id=func_scope, parent_state=step_state)
 
     ObjectStateRegistry.register(step_state)
     ObjectStateRegistry.register(func_state)
@@ -90,8 +90,8 @@ def test_structural_registration_does_not_create_user_snapshots() -> None:
 
     step_scope = "/tmp/plate::functionstep_4"
     func_scope = f"{step_scope}::function_0"
-    step_state = ObjectState(Dummy(), scope_id=step_scope)
-    func_state = ObjectState(Dummy(), scope_id=func_scope, parent_state=step_state)
+    step_state = ObjectState(SampleConfig(), scope_id=step_scope)
+    func_state = ObjectState(SampleConfig(), scope_id=func_scope, parent_state=step_state)
 
     ObjectStateRegistry.register(step_state)
     ObjectStateRegistry.register(func_state)
@@ -104,7 +104,7 @@ def test_noop_atomic_does_not_create_user_snapshot() -> None:
     _reset_registry_and_history()
 
     step_scope = "/tmp/plate::functionstep_5"
-    step_state = ObjectState(Dummy(), scope_id=step_scope)
+    step_state = ObjectState(SampleConfig(), scope_id=step_scope)
     ObjectStateRegistry.register(step_state, _skip_snapshot=True)
 
     with ObjectStateRegistry.atomic("edit step", scope_id=step_scope):
@@ -119,7 +119,7 @@ def test_structural_atomic_records_registry_membership_change() -> None:
     step_scope = "/tmp/plate::functionstep_5"
 
     with ObjectStateRegistry.atomic("add step", scope_id=step_scope):
-        ObjectStateRegistry.register(ObjectState(Dummy(), scope_id=step_scope))
+        ObjectStateRegistry.register(ObjectState(SampleConfig(), scope_id=step_scope))
 
     snapshots = ObjectStateRegistry.get_branch_history()
     assert len(snapshots) == 1
@@ -132,8 +132,8 @@ def test_atomic_snapshot_keeps_first_scoped_mutation_owner() -> None:
 
     step_scope = "/tmp/plate::functionstep_5"
     sibling_scope = "/tmp/plate::functionstep_9"
-    step_state = ObjectState(Dummy(), scope_id=step_scope)
-    sibling_state = ObjectState(Dummy(), scope_id=sibling_scope)
+    step_state = ObjectState(SampleConfig(), scope_id=step_scope)
+    sibling_state = ObjectState(SampleConfig(), scope_id=sibling_scope)
     ObjectStateRegistry.register(step_state, _skip_snapshot=True)
     ObjectStateRegistry.register(sibling_state, _skip_snapshot=True)
 
@@ -150,8 +150,8 @@ def test_atomic_snapshot_uses_explicit_mutation_owner() -> None:
 
     pipeline_scope = "/tmp/plate::pipeline"
     step_scope = "/tmp/plate::functionstep_5"
-    pipeline_state = ObjectState(Dummy(), scope_id=pipeline_scope)
-    step_state = ObjectState(Dummy(), scope_id=step_scope)
+    pipeline_state = ObjectState(SampleConfig(), scope_id=pipeline_scope)
+    step_state = ObjectState(SampleConfig(), scope_id=step_scope)
     ObjectStateRegistry.register(pipeline_state, _skip_snapshot=True)
     ObjectStateRegistry.register(step_state, _skip_snapshot=True)
 
@@ -166,7 +166,7 @@ def test_first_parameter_edit_baseline_precedes_mutation() -> None:
     _reset_registry_and_history()
 
     step_scope = "/tmp/plate::functionstep_5"
-    step_state = ObjectState(Dummy(), scope_id=step_scope)
+    step_state = ObjectState(SampleConfig(), scope_id=step_scope)
     ObjectStateRegistry.register(step_state, _skip_snapshot=True)
 
     step_state.update_parameter("x", 2)
@@ -187,7 +187,7 @@ def test_time_travel_back_and_forward_report_transition_owner() -> None:
     _reset_registry_and_history()
 
     step_scope = "/tmp/plate::functionstep_5"
-    step_state = ObjectState(Dummy(), scope_id=step_scope)
+    step_state = ObjectState(SampleConfig(), scope_id=step_scope)
     ObjectStateRegistry.register(step_state, _skip_snapshot=True)
 
     step_state.update_parameter("x", 2)
@@ -376,13 +376,36 @@ def test_time_travel_emits_single_resolved_and_state_notification() -> None:
     )
 
 
-def test_time_travel_skips_snapshot_apply_for_unchanged_scope(monkeypatch) -> None:
+class _SyncRecordingObjectState(ObjectState):
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        self.recording_sync = False
+        self.recorded_syncs: list[bool] = []
+        super().__init__(*args, **kwargs)
+
+    def _sync_materialized_state(self, *args: object, **kwargs: object) -> None:
+        if self.recording_sync:
+            self.recorded_syncs.append(True)
+        super()._sync_materialized_state(*args, **kwargs)
+
+
+class _GuardCleanObjectState(ObjectState):
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        self.forbid_recompute = False
+        super().__init__(*args, **kwargs)
+
+    def _compute_resolved_snapshot(self, *args: object, **kwargs: object) -> dict[str, object]:
+        if self.forbid_recompute:
+            raise AssertionError("clean state should not be recomputed for snapshot capture")
+        return super()._compute_resolved_snapshot(*args, **kwargs)
+
+
+def test_time_travel_skips_snapshot_apply_for_unchanged_scope() -> None:
     _reset_registry_and_history()
 
     step_scope = "/tmp/plate::functionstep_5"
     sibling_scope = "/tmp/plate::functionstep_9"
     step_state = ObjectState(StepWithFilterConfig(), scope_id=step_scope)
-    sibling_state = ObjectState(Dummy(), scope_id=sibling_scope)
+    sibling_state = _SyncRecordingObjectState(SampleConfig(), scope_id=sibling_scope)
     ObjectStateRegistry.register(step_state, _skip_snapshot=True)
     ObjectStateRegistry.register(sibling_state, _skip_snapshot=True)
 
@@ -397,17 +420,10 @@ def test_time_travel_skips_snapshot_apply_for_unchanged_scope(monkeypatch) -> No
     sibling_state._last_changed_field = "x"
     sibling_state._last_changed_paths = {"x"}
     sibling_state._last_changed_values = {"x": (1, 2)}
-    applied_to_sibling = []
-    original_sync = sibling_state._sync_materialized_state
-
-    def record_sync(*args, **kwargs):
-        applied_to_sibling.append(True)
-        return original_sync(*args, **kwargs)
-
-    monkeypatch.setattr(sibling_state, "_sync_materialized_state", record_sync)
+    sibling_state.recording_sync = True
 
     assert ObjectStateRegistry.time_travel_to_snapshot(history[0].id)
-    assert applied_to_sibling == []
+    assert sibling_state.recorded_syncs == []
     assert sibling_state.last_changed_field is None
 
 
@@ -445,7 +461,7 @@ def test_container_edit_notifies_when_dirty_status_is_unchanged() -> None:
 def test_raw_dirty_transition_notifies_when_resolved_dirty_is_unchanged() -> None:
     _reset_registry_and_history()
 
-    state = ObjectState(Dummy(), scope_id="raw-dirty")
+    state = ObjectState(SampleConfig(), scope_id="raw-dirty")
     state._live_resolved = {"x": 1}
     state._saved_resolved = {"x": 1}
     state._dirty_fields = set()
@@ -467,16 +483,12 @@ def test_raw_dirty_transition_notifies_when_resolved_dirty_is_unchanged() -> Non
 def test_snapshot_capture_does_not_recompute_clean_unrelated_states() -> None:
     _reset_registry_and_history()
 
-    edited_state = ObjectState(Dummy(), scope_id="edited")
-    clean_state = ObjectState(Dummy(), scope_id="clean")
+    edited_state = ObjectState(SampleConfig(), scope_id="edited")
+    clean_state = _GuardCleanObjectState(SampleConfig(), scope_id="clean")
     ObjectStateRegistry.register(edited_state, _skip_snapshot=True)
     ObjectStateRegistry.register(clean_state, _skip_snapshot=True)
     ObjectStateRegistry.ensure_baseline_snapshot()
-
-    def fail_clean_resolution(*_args, **_kwargs):
-        raise AssertionError("clean state should not be recomputed for snapshot capture")
-
-    clean_state._compute_resolved_snapshot = fail_clean_resolution  # type: ignore[method-assign]
+    clean_state.forbid_recompute = True
 
     edited_state.update_parameter("x", 2)
 
@@ -491,8 +503,8 @@ def test_snapshot_capture_does_not_recompute_clean_unrelated_states() -> None:
 def test_snapshot_capture_reuses_unchanged_scope_snapshots() -> None:
     _reset_registry_and_history()
 
-    edited_state = ObjectState(Dummy(), scope_id="edited")
-    clean_state = ObjectState(Dummy(), scope_id="clean")
+    edited_state = ObjectState(SampleConfig(), scope_id="edited")
+    clean_state = ObjectState(SampleConfig(), scope_id="clean")
     ObjectStateRegistry.register(edited_state, _skip_snapshot=True)
     ObjectStateRegistry.register(clean_state, _skip_snapshot=True)
     ObjectStateRegistry.ensure_baseline_snapshot()

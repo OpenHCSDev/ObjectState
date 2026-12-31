@@ -98,14 +98,18 @@ class DataclassFieldAccess:
     _SLOT_DESCRIPTOR_TYPES = (MemberDescriptorType, GetSetDescriptorType)
 
     @staticmethod
-    def field_names(instance_or_type) -> frozenset[str]:
+    def ordered_field_names(instance_or_type) -> tuple[str, ...]:
         dataclass_type = instance_or_type if isinstance(instance_or_type, type) else type(instance_or_type)
         if not is_dataclass(dataclass_type):
             raise TypeError(
                 "DataclassFieldAccess requires a dataclass instance or type; "
                 f"got {dataclass_type!r}."
             )
-        return frozenset(field.name for field in fields(dataclass_type))
+        return tuple(field.name for field in fields(dataclass_type))
+
+    @classmethod
+    def field_names(cls, instance_or_type) -> frozenset[str]:
+        return frozenset(cls.ordered_field_names(instance_or_type))
 
     @classmethod
     def has_field(cls, instance_or_type, field_name: str) -> bool:

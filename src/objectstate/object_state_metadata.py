@@ -9,7 +9,8 @@ captured, or restored.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, ClassVar, Mapping
+from collections.abc import Mapping
+from typing import ClassVar
 import copy
 
 
@@ -70,7 +71,7 @@ class ObjectStateMetadataContractRegistry:
         cls,
         *,
         scope_id: str | None,
-        metadata: Mapping[str, Any],
+        metadata: Mapping[str, object],
         operation: str,
     ) -> None:
         for key in metadata:
@@ -89,7 +90,7 @@ class ObjectStateMetadataStore(dict):
     def __init__(
         self,
         scope_id: str | None,
-        initial: Mapping[str, Any] | None = None,
+        initial: Mapping[str, object] | None = None,
     ) -> None:
         self.scope_id = scope_id
         super().__init__()
@@ -100,7 +101,7 @@ class ObjectStateMetadataStore(dict):
         self,
         *,
         operation: str,
-        metadata: Mapping[str, Any] | None = None,
+        metadata: Mapping[str, object] | None = None,
     ) -> None:
         ObjectStateMetadataContractRegistry.validate_mapping(
             scope_id=self.scope_id,
@@ -108,29 +109,29 @@ class ObjectStateMetadataStore(dict):
             operation=operation,
         )
 
-    def __setitem__(self, key: str, value: Any) -> None:
+    def __setitem__(self, key: str, value: object) -> None:
         ObjectStateMetadataContractRegistry.validate_key(key)
         super().__setitem__(key, value)
 
-    def update(self, other: Mapping[str, Any] | None = None, **kwargs: Any) -> None:
+    def update(self, other: Mapping[str, object] | None = None, **kwargs: object) -> None:
         if other:
             self._validate_contracts(operation="write", metadata=other)
         if kwargs:
             self._validate_contracts(operation="write", metadata=kwargs)
         super().update(other or {}, **kwargs)
 
-    def setdefault(self, key: str, default: Any = None) -> Any:
+    def setdefault(self, key: str, default: object = None) -> object:
         ObjectStateMetadataContractRegistry.validate_key(key)
         return super().setdefault(key, default)
 
-    def copy_for_snapshot(self) -> dict[str, Any]:
+    def copy_for_snapshot(self) -> dict[str, object]:
         self._validate_contracts(operation="snapshot")
         return copy.deepcopy(dict(self))
 
     def __copy__(self) -> ObjectStateMetadataStore:
         return ObjectStateMetadataStore(self.scope_id, dict(self))
 
-    def __deepcopy__(self, memo: dict[int, Any]) -> ObjectStateMetadataStore:
+    def __deepcopy__(self, memo: dict[int, object]) -> ObjectStateMetadataStore:
         copied = ObjectStateMetadataStore(self.scope_id)
         memo[id(self)] = copied
         copied.update(copy.deepcopy(dict(self), memo))
@@ -141,7 +142,7 @@ class ObjectStateMetadataStore(dict):
         cls,
         *,
         scope_id: str | None,
-        metadata: Mapping[str, Any],
+        metadata: Mapping[str, object],
     ) -> ObjectStateMetadataStore:
         ObjectStateMetadataContractRegistry.validate_mapping(
             scope_id=scope_id,

@@ -5,7 +5,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
-from typing import Any, TYPE_CHECKING
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from objectstate.object_state import ObjectState
@@ -41,7 +41,7 @@ class StateConstructionBinding(ABC):
     """The actual extraction owner and independently scoped parent of a state."""
 
     state_type: type[ObjectState]
-    target: Any
+    target: object
     parent_scope: str | None
     exclusions: tuple[str, ...]
     parent_field: str | None
