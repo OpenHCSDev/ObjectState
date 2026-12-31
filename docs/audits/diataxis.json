@@ -59,7 +59,7 @@
     "authority": [
       {
         "path": "src/objectstate/lazy_factory.py",
-        "sha256": "bae0461db71495943549cfdd03e28bd1a48960d758f9a7743062c875424e56ed",
+        "sha256": "4d7e8dad9d6538cc68647e9b4af9f501efc290ab011c93cc5ee423e98cb60fa5",
         "symbols": [
           "LazyDataclassFactory"
         ],
@@ -67,7 +67,7 @@
       },
       {
         "path": "src/objectstate/codegen.py",
-        "sha256": "d6c69a1ce52447dab48dc7fd76a66314752150a1bdead784b63e7a4b4c1efea5",
+        "sha256": "f1535aa7947391faeb4f06b23c21125c26703ac08d6d54e4b505e210a8505b54",
         "symbols": [
           "LazyResolutionFormatter"
         ],
@@ -93,7 +93,7 @@
     "authority": [
       {
         "path": "src/objectstate/scope_state.py",
-        "sha256": "ef4c6083ad28cc3981faf4d0eba446b48a73d1e73c8b6eb4916d01d8dac8f919",
+        "sha256": "0b447a58f61df87c4f8dbe052ab285d0822c23a652d4f66eb79c6b8aa85095a1",
         "symbols": [
           "ScopeState",
           "ScopeContextState"
@@ -102,7 +102,7 @@
       },
       {
         "path": "src/objectstate/edit_session.py",
-        "sha256": "7b748c7858e06ecb1b2c3e70122557fa913e8a2e051318356e0d1d9253f5b2c3",
+        "sha256": "39dcf2468200ea824aa6f6a98c9b7d7cca04d15ac98f392707a661bbfca01786",
         "symbols": [
           "ObjectStateEditSession"
         ],
@@ -128,7 +128,7 @@
     "authority": [
       {
         "path": "src/objectstate/dual_axis_resolver.py",
-        "sha256": "45fbc3135f82b5f124090cc44b3baa31493b492c2f77e826456374a7b3e7d08e",
+        "sha256": "2ee98ac70b3faa1533c276f7a8e5e741a8bb4aace6c09fad49969143a79fd12a",
         "symbols": [
           "ResolvedField",
           "resolve_with_provenance"
@@ -137,12 +137,17 @@
       },
       {
         "path": "src/objectstate/context_manager.py",
-        "sha256": "652b336ed5b7c9727289c8df6a7fb333be8c5622880b7f1413763fc50e16aa2f",
+        "sha256": "3e1038f8809500940ab45ab24ebbde40ccbf5f3de51fe4685ea459912429d0bc",
         "symbols": [
           "ContextLayer",
           "ContextLayerStack"
         ],
         "role": "Contextvar layer stack and nested configuration extraction."
+      },
+      {
+        "path": "src/objectstate/config.py",
+        "sha256": "9f5a9d88950d60b9174de22e1f98e4cbf5bdd41f81ec528c3aaf85a4de7824da",
+        "role": "Global base configuration registration and presence predicate."
       }
     ],
     "findings": [],
@@ -163,7 +168,7 @@
     "authority": [
       {
         "path": "src/objectstate/dual_axis_resolver.py",
-        "sha256": "45fbc3135f82b5f124090cc44b3baa31493b492c2f77e826456374a7b3e7d08e",
+        "sha256": "7aee2e5e4f45185b50c37edeff4eb8fedc7e192c226079edf9b6c41831661b96",
         "symbols": [
           "_resolve_in_layers",
           "declared_default"
